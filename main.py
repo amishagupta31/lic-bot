@@ -92,6 +92,14 @@ def debug_sheet():
         return {'status': 'error', 'message': str(e)}, 500
 
 
+@app.route('/debug/clear-history/<phone>')
+def debug_clear_history(phone):
+    from bot.sessions import delete_history, delete_session
+    delete_history(phone)
+    delete_session(phone)
+    return {'status': 'ok', 'message': f'History + session cleared for {phone}'}
+
+
 @app.route('/debug/redis')
 def debug_redis():
     from bot.sessions import get_session, set_session, delete_session

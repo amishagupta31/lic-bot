@@ -98,3 +98,10 @@ def get_history(phone):
     if _redis():
         return _rget(f"history:{phone}")
     return _local.get(f"history:{phone}")
+
+
+def delete_history(phone):
+    if _redis():
+        _rdel(f"history:{phone}")
+    else:
+        _local.pop(f"history:{phone}", None)

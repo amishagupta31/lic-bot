@@ -1,7 +1,7 @@
 import re
 from bot.flow import FLOW_STEPS, EXIT_MESSAGES, COMM_MAYBE_EXPLANATION
 from bot.scoring import score_session, GATE_FAILURES
-from bot.sessions import get_session, set_session, delete_session, new_session, save_history, get_history
+from bot.sessions import get_session, set_session, delete_session, new_session, save_history, get_history, delete_history
 from bot.notifications import send_lead_alert
 from integrations.whatsapp import send_message, send_buttons
 from integrations.sheets import save_lead
@@ -75,6 +75,7 @@ def handle_lead_message(message, from_phone):
                     f"Namaste {naam} ji! 🙏 Aapne pehle bhi humse baat ki thi. "
                     f"Abhi is yojana mein koi jagah nahi hai. "
                     f"Baad mein mauka mile toh zaroor batayenge.")
+            delete_history(from_phone)
             return
 
     # New session — extract ad code from "Hi P1"
