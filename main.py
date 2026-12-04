@@ -44,14 +44,20 @@ def webhook():
     # Reply 200 immediately — Meta resends to slow webhooks
     def process():
         try:
+            from utils.state import is_duplicate_message
             entry  = (body.get('entry') or [{}])[0]
             change = (entry.get('changes') or [{}])[0]
             value  = change.get('value') or {}
             msgs   = value.get('messages') or []
             if msgs:
+                msg = msgs[0]
+                msg_id = msg.get('id', '')
+                if msg_id and is_duplicate_message(msg_id):
+                    print(f'Duplicate webhook ignored: {msg_id}')
+                    return
                 contacts = value.get('contacts') or []
                 handle_incoming_message(
-                    msgs[0],
+                    msg,
                     contacts[0] if contacts else None,
                     value.get('metadata') or {},
                 )

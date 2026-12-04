@@ -57,6 +57,29 @@ def save_lead(phone, answers, session, score, category, flags=None):
         print(f'❌ Sheet save error: {e}')
 
 
+def log_admin_action(phone, command, action, ad_code=None, old_state=None,
+                     new_state=None, result='ok', error=None):
+    url = _script_url()
+    if not url:
+        return
+    row = {
+        'type': 'admin',
+        'phone': phone,
+        'command': command,
+        'action': action,
+        'adCode': ad_code or '',
+        'oldState': old_state or '',
+        'newState': new_state or '',
+        'result': result,
+        'error': error or '',
+        'date': format_lead_date(),
+    }
+    try:
+        requests.post(url, json=row, timeout=10)
+    except Exception as e:
+        print(f'Action log error: {e}')
+
+
 def get_leads_stats(days=1, ad_code=None):
     """Fetch stats from Apps Script."""
     url = _script_url()

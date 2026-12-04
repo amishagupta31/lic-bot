@@ -1,7 +1,31 @@
 import os
+import re
 from integrations.whatsapp import set_reply_number
 from bot.lead import handle_lead_message
 from bot.admin import handle_admin_command
+
+
+def _normalize_phone(phone: str) -> str:
+    """Normalize any Indian phone format to 91XXXXXXXXXX (12 digits)."""
+    digits = re.sub(r'\D', '', phone)
+    if len(digits) == 10:
+        return '91' + digits
+    if len(digits) == 11 and digits.startswith('0'):
+        return '91' + digits[1:]
+    if len(digits) == 12 and digits.startswith('91'):
+        return digits
+    if len(digits) == 13 and digits.startswith('091'):
+        return digits[1:]
+    return digits
+
+
+def _get_admin_phones() -> list:
+    phones = []
+    for key in ('CLIENT_PHONE', 'CLIENT_PHONE_2'):
+        raw = os.getenv(key, '')
+        if raw:
+            phones.append(_normalize_phone(raw))
+    return phones
 
 
 def handle_incoming_message(message, contact=None, metadata=None):
@@ -12,9 +36,10 @@ def handle_incoming_message(message, contact=None, metadata=None):
     received_on = (metadata or {}).get('phone_number_id', '')
     set_reply_number(received_on)
 
-    # Admin = message came FROM CLIENT_PHONE (Vikas's number)
-    admin_phone = os.getenv('CLIENT_PHONE', '')
-    if from_phone == admin_phone:
-        handle_admin_command(message, from_phone)
+    normalized = _normalize_phone(from_phone)
+    admin_phones = _get_admin_phones()
+
+    if normalized in admin_phones:
+        handle_admin_command(message, normalized)
     else:
         handle_lead_message(message, from_phone)
