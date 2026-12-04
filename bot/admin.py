@@ -16,7 +16,10 @@ SWITCH_RE = re.compile(
     r'^(?:video|poster|v|p)\s*(\d+)\s*(?:chalu karo|on karo|start karo|chalao|shuru karo)$',
     re.IGNORECASE,
 )
-STATS_RE  = re.compile(r'^(?:video|poster|v|p)\s*(\d+)$', re.IGNORECASE)
+STATS_RE  = re.compile(
+    r'^(?:video|poster|v|p)\s*(\d+)(?:\s+(?!chalu|on\s|start|chalao|shuru).+)?$',
+    re.IGNORECASE,
+)
 BUDGET_RE = re.compile(r'budget\s*[₹rRs\.]*\s*(\d+)', re.IGNORECASE)
 
 CONFIRM_YES = {'haan', 'ha', 'yes', 'haan ✅', 'h', '👍'}
@@ -154,6 +157,10 @@ def handle_admin_command(message, from_phone):
     bm = BUDGET_RE.search(t)
     if bm:
         _handle_budget_command(from_phone, text, bm)
+        return
+
+    if 'budget' in t:
+        send_message(from_phone, "💰 Budget amount bhi likhein.\nExample: `budget ₹80` (max ₹90)")
         return
 
     # ── Individual ad stats ───────────────────────────────────────────────────
