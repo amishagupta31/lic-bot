@@ -2,19 +2,22 @@ import os
 import requests
 from utils.state import get_state, set_state, next_ad_code
 
-GRAPH = "https://graph.facebook.com/v20.0"
+GRAPH = "https://graph.facebook.com/v21.0"
 
 
 def _token():
-    return os.getenv('META_ACCESS_TOKEN')
-
-
-def _headers():
-    return {"Authorization": f"Bearer {_token()}"}
+    t = os.getenv('META_ACCESS_TOKEN')
+    if not t:
+        raise Exception("META_ACCESS_TOKEN Render pe set nahi hai.")
+    return t
 
 
 def _meta_post(path, body):
-    r = requests.post(f"{GRAPH}/{path}", json=body, headers=_headers())
+    r = requests.post(
+        f"{GRAPH}/{path}",
+        data={**body, 'access_token': _token()},
+        timeout=10,
+    )
     if not r.ok:
         err = r.json().get('error', {}).get('message', r.text)
         raise Exception(err)
@@ -22,7 +25,9 @@ def _meta_post(path, body):
 
 
 def _meta_get(path, params=None):
-    r = requests.get(f"{GRAPH}/{path}", params=params, headers=_headers())
+    p = dict(params or {})
+    p['access_token'] = _token()
+    r = requests.get(f"{GRAPH}/{path}", params=p, timeout=10)
     if not r.ok:
         err = r.json().get('error', {}).get('message', r.text)
         raise Exception(err)
