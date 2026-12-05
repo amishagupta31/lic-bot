@@ -56,6 +56,15 @@ def pause_ad(ad_code):
 
 def resume_ad(ad_code):
     ad_id = _require_ad_id(ad_code)
+    # Activate campaign + ad set first, then the ad itself
+    try:
+        info = _meta_get(ad_id, params={"fields": "adset_id,campaign_id"})
+        if info.get("campaign_id"):
+            _meta_post(info["campaign_id"], {"status": "ACTIVE"})
+        if info.get("adset_id"):
+            _meta_post(info["adset_id"], {"status": "ACTIVE"})
+    except Exception as e:
+        print(f"resume_ad parent activation warning: {e}")
     _meta_post(f"{ad_id}", {"status": "ACTIVE"})
 
 
