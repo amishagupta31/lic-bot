@@ -13,7 +13,7 @@ MAX_BUDGET = 90  # ₹ — hard cap
 
 # ── Regex patterns ────────────────────────────────────────────────────────────
 SWITCH_RE = re.compile(
-    r'^(?:video|poster|v|p)\s*(\d+)\s*(?:chalu karo|on karo|start karo|chalao|shuru karo)$',
+    r'^(?:video|poster|v|p)\s*(\d+)\s*(?:chalu\s*(?:karo|kro|kar|do)|on\s*(?:karo|kro|kar|do)|start\s*(?:karo|kro|kar|do)|chalao|shuru\s*(?:karo|kro|kar|do))$',
     re.IGNORECASE,
 )
 STATS_RE  = re.compile(
