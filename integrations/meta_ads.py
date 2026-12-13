@@ -106,7 +106,7 @@ def get_spend_since(days=1):
         return None
     try:
         data = _meta_get(
-            f"{account_id}/insights",
+            f"act_{account_id}/insights",
             params={"fields": "spend", "date_preset": "today" if days <= 1 else "last_7d"},
         )
         rows = data.get('data', [])
@@ -195,7 +195,7 @@ def create_video_ad(ad_code, video_bytes, caption):
     # Step 3: Create ad creative with video
     wa_link = f"https://wa.me/{display_number}?text=Hi%20{ad_code}"
     creative = _meta_post(
-        f"{ad_account_id}/adcreatives",
+        f"act_{ad_account_id}/adcreatives",
         {
             "name": f"Bima Sakhi {ad_code}",
             "object_story_spec": {
@@ -219,7 +219,7 @@ def create_video_ad(ad_code, video_bytes, caption):
     # Step 4: Create ad (PAUSED — bot se chalu karo)
     ad_set_id = _require_ad_set_id()
     ad = _meta_post(
-        f"{ad_account_id}/ads",
+        f"act_{ad_account_id}/ads",
         {
             "name": f"Bima Sakhi {ad_code}",
             "adset_id": ad_set_id,
@@ -241,7 +241,7 @@ def create_ad(ad_code, image_url, caption):
     wa_link = f"https://wa.me/{display_number}?text=Hi%20{ad_code}"
 
     creative = _meta_post(
-        f"{ad_account_id}/adcreatives",
+        f"act_{ad_account_id}/adcreatives",
         {
             "name": f"Bima Sakhi {ad_code}",
             "object_story_spec": {
@@ -262,7 +262,7 @@ def create_ad(ad_code, image_url, caption):
 
     ad_set_id = _require_ad_set_id()
     ad = _meta_post(
-        f"{ad_account_id}/ads",
+        f"act_{ad_account_id}/ads",
         {
             "name": f"Bima Sakhi {ad_code}",
             "adset_id": ad_set_id,
