@@ -106,6 +106,35 @@ def debug_clear_history(phone):
     return {'status': 'ok', 'message': f'History + session cleared for {phone}'}
 
 
+@app.route('/debug/meta')
+def debug_meta():
+    from integrations.meta_ads import _token, _meta_get, _meta_post
+    result = {'token_set': bool(os.getenv('META_ACCESS_TOKEN'))}
+    try:
+        tok = _token()
+        result['token_prefix'] = tok[:25] + '...'
+    except Exception as e:
+        result['token_error'] = str(e)
+        return result, 500
+
+    p3_id = os.getenv('META_AD_ID_P3')
+    if p3_id:
+        try:
+            result['p3'] = _meta_get(p3_id, params={"fields": "status,name,adset_id,campaign_id"})
+        except Exception as e:
+            result['p3_error'] = str(e)
+
+    # Test if we can read the ad account
+    acct = os.getenv('META_AD_ACCOUNT_ID')
+    if acct:
+        try:
+            result['account'] = _meta_get(f"act_{acct}", params={"fields": "name,account_status"})
+        except Exception as e:
+            result['account_error'] = str(e)
+
+    return result
+
+
 @app.route('/debug/redis')
 def debug_redis():
     from bot.sessions import get_session, set_session, delete_session

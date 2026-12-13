@@ -23,7 +23,11 @@ def _meta_post(path, body):
         timeout=10,
     )
     if not r.ok:
-        err = r.json().get('error', {}).get('message', r.text)
+        try:
+            e = r.json().get('error', {})
+            err = f"{e.get('message', r.text)} [code:{e.get('code')} type:{e.get('type')}]"
+        except Exception:
+            err = r.text
         raise Exception(err)
     return r.json()
 
