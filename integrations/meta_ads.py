@@ -1,5 +1,4 @@
 import os
-import json
 import requests
 from utils.state import get_state, set_state, next_ad_code
 
@@ -14,20 +13,23 @@ def _token():
 
 
 def _meta_post(path, body):
-    # Meta form-encoding: nested dicts must be JSON-stringified
-    flat = {k: json.dumps(v) if isinstance(v, (dict, list)) else v for k, v in body.items()}
-    flat['access_token'] = _token()
     r = requests.post(
         f"{GRAPH}/{path}",
-        data=flat,
+        params={'access_token': _token()},
+        json=body,
         timeout=10,
     )
     if not r.ok:
         try:
             e = r.json().get('error', {})
-            err = f"{e.get('message', r.text)} [code:{e.get('code')} type:{e.get('type')}]"
+            err = (
+                f"{e.get('message', r.text)} "
+                f"[code:{e.get('code')} type:{e.get('type')} "
+                f"subcode:{e.get('error_subcode')} data:{e.get('error_data')}]"
+            )
         except Exception:
             err = r.text
+        print(f"[_meta_post] FAIL {path} → {r.status_code} {r.text[:500]}")
         raise Exception(err)
     return r.json()
 
@@ -194,7 +196,7 @@ def create_video_ad(ad_code, video_bytes, caption):
 
     # Step 3: Create ad creative with video
     wa_link = f"https://wa.me/{display_number}?text=Hi%20{ad_code}"
-    print(f"[video_creative] video_id={video_id} wa_link={wa_link}")
+    print(f"[video_creative] video_id={video_id} page_id={page_id} account=act_{ad_account_id} wa_link={wa_link}")
     creative = _meta_post(
         f"act_{ad_account_id}/adcreatives",
         {
