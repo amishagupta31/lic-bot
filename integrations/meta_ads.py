@@ -172,12 +172,21 @@ def create_video_ad(ad_code, video_bytes, caption):
         raise Exception("META_PAGE_ID, META_AD_ACCOUNT_ID, WHATSAPP_DISPLAY_NUMBER set nahi hain.")
 
     # Step 1: Upload video to Ad Account via Marketing API
+    video_size = len(video_bytes) if video_bytes else 0
+    print(f"[video_upload] size={video_size} account=act_{ad_account_id}")
+    if not video_bytes or video_size < 100:
+        raise Exception(f"Video bytes empty ya too small ({video_size} bytes). WhatsApp se download fail ho sakta hai.")
+
+    upload_url = f"{GRAPH}/act_{ad_account_id}/advideos"
+    print(f"[video_upload] POST {upload_url}")
     upload_r = requests.post(
-        f"{GRAPH}/act_{ad_account_id}/advideos",
-        data={'access_token': _token(), 'title': f'LIC Bima Sakhi {ad_code}'},
+        upload_url,
+        params={'access_token': _token()},
+        data={'title': f'LIC Bima Sakhi {ad_code}'},
         files={'source': ('video.mp4', video_bytes, 'video/mp4')},
         timeout=180,
     )
+    print(f"[video_upload] status={upload_r.status_code} resp={upload_r.text[:300]}")
     if not upload_r.ok:
         err = upload_r.json().get('error', {}).get('message', upload_r.text)
         raise Exception(f"Video upload fail: {err}")
