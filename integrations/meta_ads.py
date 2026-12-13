@@ -193,7 +193,7 @@ def create_video_ad(ad_code, video_bytes, caption):
     video_id = upload_r.json()['id']
 
     # Step 3: Create ad creative with video
-    wa_link = f"https://wa.me/{display_number}?text=Hi%20{ad_code}"
+    print(f"[video_creative] video_id={video_id}")
     creative = _meta_post(
         f"act_{ad_account_id}/adcreatives",
         {
@@ -205,19 +205,18 @@ def create_video_ad(ad_code, video_bytes, caption):
                     "message": caption,
                     "call_to_action": {
                         "type": "WHATSAPP_MESSAGE",
-                        "value": {
-                            "app_destination": "WHATSAPP",
-                            "link": wa_link,
-                        },
+                        "value": {"app_destination": "WHATSAPP"},
                     },
                 },
             },
         },
     )
     creative_id = creative['id']
+    print(f"[video_creative] creative_id={creative_id}")
 
     # Step 4: Create ad (PAUSED — bot se chalu karo)
     ad_set_id = _require_ad_set_id()
+    print(f"[video_ad] adset_id={ad_set_id}")
     ad = _meta_post(
         f"act_{ad_account_id}/ads",
         {
@@ -227,6 +226,7 @@ def create_video_ad(ad_code, video_bytes, caption):
             "status": "PAUSED",
         },
     )
+    print(f"[video_ad] ad_id={ad['id']}")
     return ad['id']
 
 
