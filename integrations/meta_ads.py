@@ -171,13 +171,10 @@ def create_video_ad(ad_code, video_bytes, caption):
     if not all([page_id, ad_account_id, display_number]):
         raise Exception("META_PAGE_ID, META_AD_ACCOUNT_ID, WHATSAPP_DISPLAY_NUMBER set nahi hain.")
 
-    # Step 1: Upload video directly to Ad Account (requires ads_management only)
+    # Step 1: Upload video to Ad Account via Marketing API
     upload_r = requests.post(
-        f"https://graph-video.facebook.com/v21.0/act_{ad_account_id}/advideos",
-        data={
-            'access_token': _token(),
-            'title': f'LIC Bima Sakhi {ad_code}',
-        },
+        f"{GRAPH}/act_{ad_account_id}/advideos",
+        data={'access_token': _token(), 'title': f'LIC Bima Sakhi {ad_code}'},
         files={'source': ('video.mp4', video_bytes, 'video/mp4')},
         timeout=180,
     )
