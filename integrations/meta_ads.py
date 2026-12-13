@@ -193,7 +193,8 @@ def create_video_ad(ad_code, video_bytes, caption):
     video_id = upload_r.json()['id']
 
     # Step 3: Create ad creative with video
-    print(f"[video_creative] video_id={video_id}")
+    wa_link = f"https://wa.me/{display_number}?text=Hi%20{ad_code}"
+    print(f"[video_creative] video_id={video_id} wa_link={wa_link}")
     creative = _meta_post(
         f"act_{ad_account_id}/adcreatives",
         {
@@ -203,9 +204,10 @@ def create_video_ad(ad_code, video_bytes, caption):
                 "video_data": {
                     "video_id": video_id,
                     "message": caption,
+                    "link": wa_link,
                     "call_to_action": {
-                        "type": "WHATSAPP_MESSAGE",
-                        "value": {"app_destination": "WHATSAPP"},
+                        "type": "LEARN_MORE",
+                        "value": {"link": wa_link},
                     },
                 },
             },
