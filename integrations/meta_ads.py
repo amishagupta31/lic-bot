@@ -171,27 +171,12 @@ def create_video_ad(ad_code, video_bytes, caption):
     if not all([page_id, ad_account_id, display_number]):
         raise Exception("META_PAGE_ID, META_AD_ACCOUNT_ID, WHATSAPP_DISPLAY_NUMBER set nahi hain.")
 
-    # Step 1: Get Page Access Token (video upload requires page token, not user token)
-    page_tok_r = requests.get(
-        f"{GRAPH}/{page_id}",
-        params={"fields": "access_token", "access_token": _token()},
-        timeout=10,
-    )
-    if not page_tok_r.ok:
-        err = page_tok_r.json().get('error', {}).get('message', page_tok_r.text)
-        raise Exception(f"Page token fetch fail: {err}")
-    page_token = page_tok_r.json().get('access_token')
-    if not page_token:
-        raise Exception("Page access token nahi mila. Token mein 'pages_read_engagement' permission honi chahiye.")
-
-    # Step 2: Upload video to Facebook Page (unpublished — timeline pe nahi aayega)
+    # Step 1: Upload video directly to Ad Account (requires ads_management only)
     upload_r = requests.post(
-        f"https://graph-video.facebook.com/v21.0/{page_id}/videos",
+        f"https://graph-video.facebook.com/v21.0/act_{ad_account_id}/advideos",
         data={
-            'access_token': page_token,
-            'description': caption,
+            'access_token': _token(),
             'title': f'LIC Bima Sakhi {ad_code}',
-            'published': 'false',
         },
         files={'source': ('video.mp4', video_bytes, 'video/mp4')},
         timeout=180,
