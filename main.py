@@ -70,7 +70,7 @@ def webhook():
 
 @app.route('/')
 def health():
-    return 'LIC Bot is running ✅'
+    return 'LIC Bot is running ✅ v5'
 
 
 @app.route('/debug/sheet')
