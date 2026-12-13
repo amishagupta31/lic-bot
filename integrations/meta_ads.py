@@ -171,11 +171,24 @@ def create_video_ad(ad_code, video_bytes, caption):
     if not all([page_id, ad_account_id, display_number]):
         raise Exception("META_PAGE_ID, META_AD_ACCOUNT_ID, WHATSAPP_DISPLAY_NUMBER set nahi hain.")
 
-    # Step 1: Upload video to Facebook Page (unpublished — timeline pe nahi aayega)
+    # Step 1: Get Page Access Token (video upload requires page token, not user token)
+    page_tok_r = requests.get(
+        f"{GRAPH}/{page_id}",
+        params={"fields": "access_token", "access_token": _token()},
+        timeout=10,
+    )
+    if not page_tok_r.ok:
+        err = page_tok_r.json().get('error', {}).get('message', page_tok_r.text)
+        raise Exception(f"Page token fetch fail: {err}")
+    page_token = page_tok_r.json().get('access_token')
+    if not page_token:
+        raise Exception("Page access token nahi mila. Token mein 'pages_read_engagement' permission honi chahiye.")
+
+    # Step 2: Upload video to Facebook Page (unpublished — timeline pe nahi aayega)
     upload_r = requests.post(
         f"https://graph-video.facebook.com/v21.0/{page_id}/videos",
         data={
-            'access_token': _token(),
+            'access_token': page_token,
             'description': caption,
             'title': f'LIC Bima Sakhi {ad_code}',
             'published': 'false',
@@ -188,7 +201,7 @@ def create_video_ad(ad_code, video_bytes, caption):
         raise Exception(f"Video upload fail: {err}")
     video_id = upload_r.json()['id']
 
-    # Step 2: Create ad creative with video
+    # Step 3: Create ad creative with video
     wa_link = f"https://wa.me/{display_number}?text=Hi%20{ad_code}"
     creative = _meta_post(
         f"{ad_account_id}/adcreatives",
@@ -212,7 +225,7 @@ def create_video_ad(ad_code, video_bytes, caption):
     )
     creative_id = creative['id']
 
-    # Step 3: Create ad (PAUSED — bot se chalu karo)
+    # Step 4: Create ad (PAUSED — bot se chalu karo)
     ad_set_id = _require_ad_set_id()
     ad = _meta_post(
         f"{ad_account_id}/ads",
