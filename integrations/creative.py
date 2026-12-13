@@ -2,7 +2,7 @@ import os
 from integrations.whatsapp import send_message, get_media_url, download_media
 from integrations.drive import upload_image
 from integrations.claude_client import review_caption
-from integrations.meta_ads import create_ad, set_ad_id
+from integrations.meta_ads import create_ad, create_video_ad, set_ad_id
 from utils.state import get_state, set_state, next_ad_code
 
 DEFAULT_CAPTION = (
@@ -22,21 +22,27 @@ def handle_creative_launch(message, from_phone):
     if msg_type == 'video':
         video = message.get('video', {})
         media_id = video.get('id')
+        caption = video.get('caption', '').strip() or DEFAULT_CAPTION
+
+        send_message(from_phone, "⏳ Video Facebook pe upload ho rahi hai... 1-2 minute wait karo.")
+
         try:
             url = get_media_url(media_id)
             video_bytes, mime = download_media(url)
-            upload_image(video_bytes, f"bima_sakhi_video_{media_id}.mp4", mime_type='video/mp4')
-        except Exception as e:
-            print(f"Video Drive upload error: {e}")
 
-        send_message(
-            from_phone,
-            "✅ Video Drive par save ho gaya.\n\n"
-            "Video ad banane ke liye *Ads Manager* use karo — "
-            "Meta ki API abhi video ads directly support nahi karta.\n\n"
-            "Ads Manager → Create Ad → Video upload karo → "
-            f"WhatsApp link: https://wa.me/{os.getenv('WHATSAPP_DISPLAY_NUMBER', '')}?text=Hi%20V1"
-        )
+            ad_code = next_ad_code('V')
+            ad_id = create_video_ad(ad_code, video_bytes, caption)
+            set_ad_id(ad_code, ad_id)
+
+            send_message(
+                from_phone,
+                f"✅ *{ad_code} taiyaar!* (PAUSED)\n\n"
+                f"Ad ID: `{ad_id}`\n\n"
+                f"Chalu karne ke liye:\n`{ad_code.lower()} chalu karo`",
+            )
+        except Exception as e:
+            print(f"Video ad error: {e}")
+            send_message(from_phone, f"❌ Video ad nahi ban paya.\n\nReason: {e}")
         return
 
     if msg_type not in ('image', 'document'):

@@ -1,4 +1,5 @@
 import os
+import json
 import requests
 from utils.state import get_state, set_state, next_ad_code
 
@@ -13,9 +14,12 @@ def _token():
 
 
 def _meta_post(path, body):
+    # Meta form-encoding: nested dicts must be JSON-stringified
+    flat = {k: json.dumps(v) if isinstance(v, (dict, list)) else v for k, v in body.items()}
+    flat['access_token'] = _token()
     r = requests.post(
         f"{GRAPH}/{path}",
-        data={**body, 'access_token': _token()},
+        data=flat,
         timeout=10,
     )
     if not r.ok:
@@ -153,6 +157,69 @@ def set_ad_id(ad_code, ad_id):
     ad_map = get_state('adMap') or {}
     ad_map[ad_code] = ad_id
     set_state('adMap', ad_map)
+
+
+def create_video_ad(ad_code, video_bytes, caption):
+    page_id = os.getenv('META_PAGE_ID')
+    ad_account_id = os.getenv('META_AD_ACCOUNT_ID')
+    display_number = os.getenv('WHATSAPP_DISPLAY_NUMBER')
+
+    if not all([page_id, ad_account_id, display_number]):
+        raise Exception("META_PAGE_ID, META_AD_ACCOUNT_ID, WHATSAPP_DISPLAY_NUMBER set nahi hain.")
+
+    # Step 1: Upload video to Facebook Page (unpublished — timeline pe nahi aayega)
+    upload_r = requests.post(
+        f"https://graph-video.facebook.com/v21.0/{page_id}/videos",
+        data={
+            'access_token': _token(),
+            'description': caption,
+            'title': f'LIC Bima Sakhi {ad_code}',
+            'published': 'false',
+        },
+        files={'source': ('video.mp4', video_bytes, 'video/mp4')},
+        timeout=180,
+    )
+    if not upload_r.ok:
+        err = upload_r.json().get('error', {}).get('message', upload_r.text)
+        raise Exception(f"Video upload fail: {err}")
+    video_id = upload_r.json()['id']
+
+    # Step 2: Create ad creative with video
+    wa_link = f"https://wa.me/{display_number}?text=Hi%20{ad_code}"
+    creative = _meta_post(
+        f"{ad_account_id}/adcreatives",
+        {
+            "name": f"Bima Sakhi {ad_code}",
+            "object_story_spec": {
+                "page_id": page_id,
+                "video_data": {
+                    "video_id": video_id,
+                    "message": caption,
+                    "call_to_action": {
+                        "type": "WHATSAPP_MESSAGE",
+                        "value": {
+                            "app_destination": "WHATSAPP",
+                            "link": wa_link,
+                        },
+                    },
+                },
+            },
+        },
+    )
+    creative_id = creative['id']
+
+    # Step 3: Create ad (PAUSED — bot se chalu karo)
+    ad_set_id = _require_ad_set_id()
+    ad = _meta_post(
+        f"{ad_account_id}/ads",
+        {
+            "name": f"Bima Sakhi {ad_code}",
+            "adset_id": ad_set_id,
+            "creative": {"creative_id": creative_id},
+            "status": "PAUSED",
+        },
+    )
+    return ad['id']
 
 
 def create_ad(ad_code, image_url, caption):
