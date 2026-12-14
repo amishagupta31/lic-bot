@@ -1,4 +1,5 @@
 import os
+import time
 import requests
 from utils.state import get_state, set_state, next_ad_code
 
@@ -165,6 +166,34 @@ def set_ad_id(ad_code, ad_id):
     set_state('adMap', ad_map)
 
 
+def _wait_for_video(video_id, max_wait=150):
+    """Meta processes uploaded video async. Poll till ready, return thumbnail URI."""
+    deadline = time.time() + max_wait
+    while time.time() < deadline:
+        try:
+            info = _meta_get(video_id, params={"fields": "status"})
+            status = (info.get("status") or {}).get("video_status")
+            print(f"[video_status] {video_id} -> {status}")
+            if status == "ready":
+                break
+            if status == "error":
+                raise Exception("Meta pe video processing fail ho gayi.")
+        except Exception as e:
+            print(f"[video_status] check error: {e}")
+        time.sleep(5)
+
+    try:
+        thumbs = _meta_get(f"{video_id}/thumbnails").get("data", [])
+        if thumbs:
+            chosen = next((t for t in thumbs if t.get("is_preferred")), thumbs[0])
+            uri = chosen.get("uri")
+            print(f"[video_thumb] {uri}")
+            return uri
+    except Exception as e:
+        print(f"[video_thumb] fetch error: {e}")
+    return None
+
+
 def create_video_ad(ad_code, video_bytes, caption):
     page_id = os.getenv('META_PAGE_ID')
     ad_account_id = os.getenv('META_AD_ACCOUNT_ID')
@@ -194,24 +223,32 @@ def create_video_ad(ad_code, video_bytes, caption):
         raise Exception(f"Video upload fail: {err}")
     video_id = upload_r.json()['id']
 
+    # Step 2: Meta processes video async — wait + grab a thumbnail (required by video_data)
+    thumb_url = _wait_for_video(video_id)
+
     # Step 3: Create ad creative with video
     wa_link = f"https://wa.me/{display_number}?text=Hi%20{ad_code}"
     print(f"[video_creative] video_id={video_id} page_id={page_id} account=act_{ad_account_id} wa_link={wa_link}")
+
+    video_data = {
+        "video_id": video_id,
+        "message": caption,
+        "title": f"LIC Bima Sakhi {ad_code}",
+        "call_to_action": {
+            "type": "LEARN_MORE",
+            "value": {"link": wa_link},
+        },
+    }
+    if thumb_url:
+        video_data["image_url"] = thumb_url
+
     creative = _meta_post(
         f"act_{ad_account_id}/adcreatives",
         {
             "name": f"Bima Sakhi {ad_code}",
             "object_story_spec": {
                 "page_id": page_id,
-                "video_data": {
-                    "video_id": video_id,
-                    "message": caption,
-                    "link": wa_link,
-                    "call_to_action": {
-                        "type": "LEARN_MORE",
-                        "value": {"link": wa_link},
-                    },
-                },
+                "video_data": video_data,
             },
         },
     )

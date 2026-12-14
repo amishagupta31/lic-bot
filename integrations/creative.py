@@ -24,7 +24,7 @@ def handle_creative_launch(message, from_phone):
         media_id = video.get('id')
         caption = video.get('caption', '').strip() or DEFAULT_CAPTION
 
-        send_message(from_phone, "⏳ Video Facebook pe upload ho rahi hai... 1-2 minute wait karo.")
+        send_message(from_phone, "⏳ Video Facebook pe upload ho rahi hai... 2-3 minute wait karo.")
 
         try:
             url = get_media_url(media_id)
