@@ -132,6 +132,22 @@ def debug_meta():
         except Exception as e:
             result['account_error'] = str(e)
 
+    # Check video ad env vars
+    result['env'] = {
+        'META_PAGE_ID': os.getenv('META_PAGE_ID') or 'NOT SET',
+        'META_AD_ACCOUNT_ID': os.getenv('META_AD_ACCOUNT_ID') or 'NOT SET',
+        'META_AD_SET_ID': os.getenv('META_AD_SET_ID') or 'NOT SET',
+        'WHATSAPP_DISPLAY_NUMBER': os.getenv('WHATSAPP_DISPLAY_NUMBER') or 'NOT SET',
+    }
+
+    # Verify page access
+    page_id = os.getenv('META_PAGE_ID')
+    if page_id:
+        try:
+            result['page'] = _meta_get(page_id, params={"fields": "id,name"})
+        except Exception as e:
+            result['page_error'] = str(e)
+
     return result
 
 
