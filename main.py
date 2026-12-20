@@ -1,6 +1,8 @@
 import os
 import sys
 import threading
+from functools import wraps
+from hmac import compare_digest
 from flask import Flask, request
 from dotenv import load_dotenv
 
@@ -23,6 +25,19 @@ from integrations.sheets import init_sheet
 from integrations.meta_ads import sync_running_ad
 
 app = Flask(__name__)
+
+
+def debug_only(view):
+    """Debug routes expose config and can mutate live data — gate them behind a key."""
+    @wraps(view)
+    def guard(*args, **kwargs):
+        expected = os.getenv('DEBUG_KEY')
+        if not expected:
+            return {'error': 'Debug routes disabled — DEBUG_KEY not set.'}, 404
+        if not compare_digest(request.args.get('key', ''), expected):
+            return {'error': 'Not found'}, 404
+        return view(*args, **kwargs)
+    return guard
 
 
 @app.route('/webhook', methods=['GET'])
@@ -80,6 +95,7 @@ def privacy_policy():
 
 
 @app.route('/debug/sheet')
+@debug_only
 def debug_sheet():
     from integrations.sheets import save_lead
     try:
@@ -105,6 +121,7 @@ def debug_sheet():
 
 
 @app.route('/debug/clear-history/<phone>')
+@debug_only
 def debug_clear_history(phone):
     from bot.sessions import delete_history, delete_session
     delete_history(phone)
@@ -113,6 +130,7 @@ def debug_clear_history(phone):
 
 
 @app.route('/debug/meta')
+@debug_only
 def debug_meta():
     from integrations.meta_ads import _token, _meta_get, _meta_post
     result = {'token_set': bool(os.getenv('META_ACCESS_TOKEN'))}
@@ -158,6 +176,7 @@ def debug_meta():
 
 
 @app.route('/debug/redis')
+@debug_only
 def debug_redis():
     from bot.sessions import get_session, set_session, delete_session
     test_phone = 'debug:test:123'
