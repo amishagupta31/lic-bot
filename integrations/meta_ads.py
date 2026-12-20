@@ -24,13 +24,13 @@ def _meta_post(path, body):
         try:
             e = r.json().get('error', {})
             err = (
-                f"{e.get('message', r.text)} "
-                f"[code:{e.get('code')} type:{e.get('type')} "
-                f"subcode:{e.get('error_subcode')} data:{e.get('error_data')}]"
+                f"{e.get('error_user_title') or e.get('message', r.text)}: "
+                f"{e.get('error_user_msg', '')} "
+                f"[code:{e.get('code')} subcode:{e.get('error_subcode')}]"
             )
         except Exception:
             err = r.text
-        print(f"[_meta_post] FAIL {path} → {r.status_code} {r.text[:500]}")
+        print(f"[_meta_post] FAIL {path} → {r.status_code} {r.text[:800]}")
         raise Exception(err)
     return r.json()
 
@@ -166,41 +166,50 @@ def set_ad_id(ad_code, ad_id):
     set_state('adMap', ad_map)
 
 
-def _wait_for_video(video_id, max_wait=150):
+def _wait_for_video(video_id, max_wait=240):
     """Meta processes uploaded video async. Poll till ready, return thumbnail URI."""
     deadline = time.time() + max_wait
+    ready = False
     while time.time() < deadline:
+        status = None
         try:
             info = _meta_get(video_id, params={"fields": "status"})
             status = (info.get("status") or {}).get("video_status")
             print(f"[video_status] {video_id} -> {status}")
-            if status == "ready":
-                break
-            if status == "error":
-                raise Exception("Meta pe video processing fail ho gayi.")
         except Exception as e:
             print(f"[video_status] check error: {e}")
+
+        if status == "ready":
+            ready = True
+            break
+        if status == "error":
+            raise Exception("Meta pe video processing fail ho gayi.")
         time.sleep(5)
 
-    try:
-        thumbs = _meta_get(f"{video_id}/thumbnails").get("data", [])
-        if thumbs:
-            chosen = next((t for t in thumbs if t.get("is_preferred")), thumbs[0])
-            uri = chosen.get("uri")
-            print(f"[video_thumb] {uri}")
-            return uri
-    except Exception as e:
-        print(f"[video_thumb] fetch error: {e}")
+    if not ready:
+        raise Exception("Video abhi tak ready nahi hui (timeout). Chhoti video bhejo ya dobara try karo.")
+
+    # Thumbnail 'ready' ke thodi der baad generate hota hai — retry
+    for _ in range(6):
+        try:
+            thumbs = _meta_get(f"{video_id}/thumbnails").get("data", [])
+            if thumbs:
+                chosen = next((t for t in thumbs if t.get("is_preferred")), thumbs[0])
+                uri = chosen.get("uri")
+                print(f"[video_thumb] {uri}")
+                return uri
+        except Exception as e:
+            print(f"[video_thumb] fetch error: {e}")
+        time.sleep(5)
     return None
 
 
 def create_video_ad(ad_code, video_bytes, caption):
     page_id = os.getenv('META_PAGE_ID')
     ad_account_id = os.getenv('META_AD_ACCOUNT_ID')
-    display_number = os.getenv('WHATSAPP_DISPLAY_NUMBER')
 
-    if not all([page_id, ad_account_id, display_number]):
-        raise Exception("META_PAGE_ID, META_AD_ACCOUNT_ID, WHATSAPP_DISPLAY_NUMBER set nahi hain.")
+    if not all([page_id, ad_account_id]):
+        raise Exception("META_PAGE_ID, META_AD_ACCOUNT_ID set nahi hain.")
 
     # Step 1: Upload video to Ad Account via Marketing API
     video_size = len(video_bytes) if video_bytes else 0
@@ -225,30 +234,27 @@ def create_video_ad(ad_code, video_bytes, caption):
 
     # Step 2: Meta processes video async — wait + grab a thumbnail (required by video_data)
     thumb_url = _wait_for_video(video_id)
+    if not thumb_url:
+        raise Exception("Video ka thumbnail nahi mila. Thodi der baad dobara bhejo.")
 
-    # Step 3: Create ad creative with video
-    wa_link = f"https://wa.me/{display_number}?text=Hi%20{ad_code}"
-    print(f"[video_creative] video_id={video_id} page_id={page_id} account=act_{ad_account_id} wa_link={wa_link}")
-
-    video_data = {
-        "video_id": video_id,
-        "message": caption,
-        "title": f"LIC Bima Sakhi {ad_code}",
-        "call_to_action": {
-            "type": "LEARN_MORE",
-            "value": {"link": wa_link},
-        },
-    }
-    if thumb_url:
-        video_data["image_url"] = thumb_url
-
+    # Step 3: Create ad creative — CTA matches the Click-to-WhatsApp ad set
+    print(f"[video_creative] video_id={video_id} page_id={page_id} account=act_{ad_account_id}")
     creative = _meta_post(
         f"act_{ad_account_id}/adcreatives",
         {
             "name": f"Bima Sakhi {ad_code}",
             "object_story_spec": {
                 "page_id": page_id,
-                "video_data": video_data,
+                "video_data": {
+                    "video_id": video_id,
+                    "message": caption,
+                    "title": f"LIC Bima Sakhi {ad_code}",
+                    "image_url": thumb_url,
+                    "call_to_action": {
+                        "type": "WHATSAPP_MESSAGE",
+                        "value": {"app_destination": "WHATSAPP"},
+                    },
+                },
             },
         },
     )
