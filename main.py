@@ -16,6 +16,7 @@ if missing:
     print(f"❌ Missing in .env: {', '.join(missing)}")
     exit(1)
 
+from privacy import PRIVACY_HTML
 from bot.router import handle_incoming_message
 from jobs.cron import start_cron_jobs
 from integrations.sheets import init_sheet
@@ -71,6 +72,11 @@ def webhook():
 @app.route('/')
 def health():
     return 'LIC Bot is running ✅ v5'
+
+
+@app.route('/privacy')
+def privacy_policy():
+    return PRIVACY_HTML, 200, {'Content-Type': 'text/html; charset=utf-8'}
 
 
 @app.route('/debug/sheet')
