@@ -140,8 +140,8 @@ PRIVACY_HTML = """<!doctype html>
   <li>Stop receiving messages by sending <code>STOP</code> to the assistant</li>
 </ul>
 <p>
-  To make any of these requests, message the assistant on WhatsApp at the number listed
-  under Contact below. We respond within 30 days.
+  To make any of these requests, message the assistant on WhatsApp or email us using the
+  details under Contact below. We respond within 30 days.
 </p>
 
 <h2>Children</h2>
@@ -167,10 +167,11 @@ PRIVACY_HTML = """<!doctype html>
 <div class="card">
   <p style="margin:0">
     <strong>LIC Bima Sakhi Assistant</strong><br>
-    WhatsApp: +91 72064 20223
+    WhatsApp: +91 72064 20223<br>
+    Email: <a href="mailto:vikasgarglic@gmail.com" style="color:var(--accent)">vikasgarglic@gmail.com</a>
   </p>
   <p style="margin:.6rem 0 0; color:var(--muted); font-size:.9rem">
-    Message us on WhatsApp for any question about your information, including requests
+    Contact us by either route for any question about your information, including requests
     to see, correct, or delete it.
   </p>
 </div>
