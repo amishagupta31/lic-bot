@@ -30,7 +30,12 @@ def _redis():
     return bool(_redis_url and _redis_token)
 
 
+_MISSING = object()
+
+
 def _rget(key):
+    """Returns _MISSING when the key is absent or Redis is unreachable, so that a
+    stored null (used to clear pending state) is not mistaken for 'no value'."""
     try:
         r = requests.post(
             f"{_redis_url}/pipeline",
@@ -39,12 +44,16 @@ def _rget(key):
             timeout=5,
         )
         if not r.ok:
-            return None
+            return _MISSING
         results = r.json()
-        val = results[0].get('result') if results else None
-        return json.loads(val) if val else None
+        if not results:
+            return _MISSING
+        raw = results[0].get('result')
+        if raw is None:
+            return _MISSING
+        return json.loads(raw)
     except Exception:
-        return None
+        return _MISSING
 
 
 def _rset(key, value):
@@ -85,7 +94,7 @@ _init()
 def get_state(key):
     if _redis():
         val = _rget(f"state:{key}")
-        if val is not None:
+        if val is not _MISSING:
             _state[key] = val  # sync cache
             return val
     return _state.get(key)
