@@ -27,27 +27,95 @@ def _is_question(text):
     return bool(QUESTION_RE.search(text))
 
 
-def _get_approved_answer(text):
+# Topic keywords are nouns, never bare quantity words: 'kitna' used to sit in the
+# earnings list, so "exam kitna mushkil hai" came back with the salary table.
+APPROVED_ANSWERS = (
+    (('fees', 'fee', '860', 'kharcha', 'kharch', 'charge'),
+     "📋 *Fees:*\n\n"
+     "Registration fee sirf *₹860* (ek baar).\n"
+     "IC-38 training bilkul free hai."),
+
+    (('stipend', 'salary', 'kamai', 'income', 'paisa', 'paise', 'commission',
+      'tankhwah', 'kamayenge', 'earning'),
+     "💰 *Kamai details:*\n\n"
+     "• Year 1: ₹7,000/mahina stipend\n"
+     "• Year 2: ₹6,000/mahina\n"
+     "• Year 3: ₹5,000/mahina\n"
+     "+ Har policy par alag commission\n\n"
+     "Yeh fixed salary nahi hai — stipend + commission structure hai."),
+
+    (('exam', 'ic-38', 'ic38', 'ic 38', 'training', 'padhai', 'test'),
+     "📖 *Training aur exam:*\n\n"
+     "IC-38 training bilkul *free* hai.\n"
+     "Exam online hota hai.\n"
+     "Training ke baad LIC appointment letter milta hai."),
+
+    (('document', 'documents', 'certificate', 'kagaz', 'papers', 'marksheet'),
+     "📄 *Documents:*\n\n"
+     "10th pass ka certificate chahiye.\n"
+     "Baaki details hamari team call par bata degi."),
+
+    (('process', 'shuru', 'start', 'joining', 'join', 'steps', 'registration'),
+     "📋 *Process:*\n\n"
+     "1. Registration (₹860 ek baar)\n"
+     "2. IC-38 training (free)\n"
+     "3. Exam (online)\n"
+     "4. LIC appointment letter"),
+
+    (('ghar se', 'ghante', 'timing', 'flexible', 'part time', 'part-time'),
+     "🏠 *Kaam ka tareeka:*\n\n"
+     "Ghar se kaam kar sakti hain, timing flexible hai.\n"
+     "Roz 1-2 ghante kaafi hain."),
+
+    (('target', 'policy', 'policies'),
+     "🎯 *Target:*\n\n"
+     "Saal mein 24 policies ka target hota hai."),
+)
+
+UNKNOWN_QUESTION_REPLIES = (
+    "Yeh hamari team aapko call par acche se samjha degi. 🙂",
+    "Is baare mein team aapse baat karegi — wo behtar bata payenge. 😊",
+)
+
+OFFTOPIC_REPLIES = (
+    "Us baare mein main madad nahi kar paunga 😊 Main sirf LIC Bima Sakhi ke baare mein bata sakta hun.",
+    "Haha, woh mujhe nahi pata! 🙂 Chaliye hum apni baat poori kar lete hain.",
+)
+
+# Anything the scheme could plausibly be about. A question with none of these
+# words is chit-chat, so it gets a light deflection instead of promising a
+# call back and pulling the admin in.
+_SCHEME_WORDS = (
+    'lic', 'bima', 'sakhi', 'insurance', 'policy', 'policies', 'yojana',
+    'job', 'naukri', 'kaam', 'work', 'agent', 'advisor', 'career',
+    'apply', 'form', 'join', 'joining', 'interview', 'office', 'team',
+    'exam', 'ic-38', 'ic38', 'training', 'padhai', 'certificate', 'document',
+    'fees', 'fee', 'paisa', 'paise', 'salary', 'stipend', 'kamai', 'income',
+    'commission', 'target', 'umar', 'age', 'district', 'karnal', '10th',
+    'registration', 'stipend', 'ghante', 'timing', 'permanent', 'refund',
+)
+
+
+def _is_on_topic(text):
     t = text.lower()
-    if any(w in t for w in ['stipend', 'salary', 'kamai', 'income', 'paise', 'kitna']):
-        return (
-            "💰 *Kamai details:*\n\n"
-            "• Year 1: ₹7,000/mahina stipend\n"
-            "• Year 2: ₹6,000/mahina\n"
-            "• Year 3: ₹5,000/mahina\n"
-            "+ Har policy par alag commission\n\n"
-            "Yeh fixed salary nahi hai — stipend + commission structure hai."
-        )
-    if any(w in t for w in ['fees', 'fee', 'registration', '860']):
-        return (
-            "📋 *Fees:*\n\n"
-            "Registration fee sirf *₹860* (ek baar).\n"
-            "IC-38 training bilkul free hai."
-        )
-    return (
-        "Yeh ek LIC government-backed yojana hai.\n"
-        "Koi bhi sawaal ho, poochh sakte hain! 😊"
-    )
+    return any(w in t for w in _SCHEME_WORDS)
+
+
+# "agar exam fail ho gaya to?" hits the exam keyword, but the exam blurb does not
+# answer it. Worries like this belong with a person, whatever topic they mention.
+_NEEDS_A_PERSON = ('fail', 'reject', 'problem', 'dikkat', 'nahi hua', 'nahi hui',
+                   'na ho', 'chhod', 'wapas mil', 'refund')
+
+
+def _get_approved_answer(text):
+    """Returns (answer, matched). matched=False means nobody here knows."""
+    t = text.lower()
+    if any(w in t for w in _NEEDS_A_PERSON):
+        return None, False
+    for keywords, answer in APPROVED_ANSWERS:
+        if any(w in t for w in keywords):
+            return answer, True
+    return None, False
 
 
 def _send_step(to, step):
@@ -139,8 +207,7 @@ def handle_lead_message(message, from_phone):
 
         # Approved answers to common questions, then back to the step
         if _is_question(text):
-            send_message(from_phone, _get_approved_answer(text))
-            _send_step(from_phone, current_step)
+            _handle_question(from_phone, session, text, current_step)
             return
 
         if current_step['type'] == 'text_input':
@@ -180,6 +247,39 @@ def _handle_command(from_phone, session, text, current_step):
         _advance(from_phone, fresh)
 
     return True
+
+
+def _handle_question(from_phone, session, text, current_step):
+    """Answer what the business rules cover; hand the rest to a person rather
+    than looping on 'poochh sakte hain' for something we cannot answer."""
+    answer, matched = _get_approved_answer(text)
+
+    if matched:
+        session['unknownQuestions'] = 0
+        set_session(from_phone, session)
+        send_message(from_phone, answer)
+        _send_step(from_phone, current_step)
+        return
+
+    # Chit-chat gets redirected, not promised a call back
+    if not _is_on_topic(text):
+        chatter = session.get('offTopicCount', 0)
+        session['offTopicCount'] = chatter + 1
+        set_session(from_phone, session)
+        send_message(from_phone, pick(OFFTOPIC_REPLIES, chatter))
+        _send_step(from_phone, current_step)
+        return
+
+    unknown = session.get('unknownQuestions', 0) + 1
+    session['unknownQuestions'] = unknown
+
+    if unknown >= 2:
+        _escalate(from_phone, session, current_step)
+        return
+
+    set_session(from_phone, session)
+    send_message(from_phone, pick(UNKNOWN_QUESTION_REPLIES, unknown - 1))
+    _send_step(from_phone, current_step)
 
 
 def _handle_name(from_phone, session, text, current_step):

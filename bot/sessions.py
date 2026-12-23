@@ -55,6 +55,29 @@ def _rdel(key):
     )
 
 
+def _rscan(pattern):
+    """Every key matching pattern. SCAN is cursor-based, so loop till it returns 0."""
+    keys, cursor = [], '0'
+    while True:
+        r = requests.post(
+            f"{_redis_url}/pipeline",
+            headers={"Authorization": f"Bearer {_redis_token}", "Content-Type": "application/json"},
+            json=[["SCAN", cursor, "MATCH", pattern, "COUNT", 200]],
+            timeout=10,
+        )
+        if not r.ok:
+            print(f"Redis SCAN error {r.status_code}: {r.text}")
+            break
+        result = (r.json()[0] or {}).get('result')
+        if not result:
+            break
+        cursor, batch = result[0], result[1]
+        keys.extend(batch)
+        if str(cursor) == '0':
+            break
+    return keys
+
+
 def get_session(phone):
     if _redis():
         return _rget(f"session:{phone}")
@@ -128,3 +151,34 @@ def clear_opted_out(phone):
         _rdel(f"optout:{phone}")
     else:
         _local.pop(f"optout:{phone}", None)
+
+
+# ── Bulk wipe ────────────────────────────────────────────────────────────────
+
+def clear_all_conversations(include_optouts=False):
+    """Wipe every customer conversation. Leaves state:* (ad config, running ad)
+    alone, and keeps opt-outs unless asked, since people who sent STOP should
+    stay opted out."""
+    patterns = ['session:*', 'history:*']
+    if include_optouts:
+        patterns.append('optout:*')
+
+    counts = {}
+    if not _redis():
+        for p in patterns:
+            prefix = p[:-1]
+            hits = [k for k in list(_local) if k.startswith(prefix)]
+            # local sessions are keyed by bare phone, history/optout by prefix
+            if prefix == 'session:':
+                hits = [k for k in list(_local) if ':' not in k]
+            for k in hits:
+                _local.pop(k, None)
+            counts[p] = len(hits)
+        return counts
+
+    for p in patterns:
+        keys = _rscan(p)
+        for k in keys:
+            _rdel(k)
+        counts[p] = len(keys)
+    return counts

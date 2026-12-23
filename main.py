@@ -129,6 +129,20 @@ def debug_clear_history(phone):
     return {'status': 'ok', 'message': f'History + session cleared for {phone}'}
 
 
+@app.route('/debug/clear-sessions')
+@debug_only
+def debug_clear_sessions():
+    """Wipe every customer conversation. Pass &optouts=yes to drop STOP records
+    too — only do that if you mean to message those people again."""
+    from bot.sessions import clear_all_conversations
+    include_optouts = request.args.get('optouts') == 'yes'
+    try:
+        counts = clear_all_conversations(include_optouts=include_optouts)
+        return {'status': 'ok', 'deleted': counts, 'optouts_cleared': include_optouts}
+    except Exception as e:
+        return {'status': 'error', 'message': str(e)}, 500
+
+
 @app.route('/debug/meta')
 @debug_only
 def debug_meta():
