@@ -4,6 +4,7 @@ import requests
 
 _SESSION_TTL  = 86400        # 24 hours  — active flow (mid-form)
 _HISTORY_TTL  = 15 * 86400  # 15 days  — completed lead record
+_OPTOUT_TTL   = 365 * 86400 # 1 year   — honoured STOP request
 
 _redis_url   = None
 _redis_token = None
@@ -105,3 +106,25 @@ def delete_history(phone):
         _rdel(f"history:{phone}")
     else:
         _local.pop(f"history:{phone}", None)
+
+
+# ── Opt-out (STOP) ───────────────────────────────────────────────────────────
+
+def set_opted_out(phone):
+    if _redis():
+        _rset(f"optout:{phone}", True, ttl=_OPTOUT_TTL)
+    else:
+        _local[f"optout:{phone}"] = True
+
+
+def is_opted_out(phone):
+    if _redis():
+        return bool(_rget(f"optout:{phone}"))
+    return bool(_local.get(f"optout:{phone}"))
+
+
+def clear_opted_out(phone):
+    if _redis():
+        _rdel(f"optout:{phone}")
+    else:
+        _local.pop(f"optout:{phone}", None)

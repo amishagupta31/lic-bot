@@ -29,7 +29,9 @@ GATE_FAILURES = {
 }
 
 
-def score_session(answers):
+def score_session(answers, completed=False):
+    """completed=True means the whole flow ran, so every gate must have an answer.
+    A gate left blank there was skipped, and an unasked gate is not a pass."""
     total = 0
     flags = []
 
@@ -37,6 +39,8 @@ def score_session(answers):
         answer = answers.get(gate['key'])
         if answer == gate['fail_id']:
             flags.append(gate['label'])
+        elif completed and not answer:
+            flags.append(f"{gate['label']} (unanswered)")
 
     if flags:
         return 0, 'NOT_QUALIFIED', flags

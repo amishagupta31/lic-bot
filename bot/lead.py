@@ -1,8 +1,17 @@
 import re
 from bot.flow import FLOW_STEPS, EXIT_MESSAGES, COMM_MAYBE_EXPLANATION
 from bot.scoring import score_session, GATE_FAILURES
-from bot.sessions import get_session, set_session, delete_session, new_session, save_history, get_history, delete_history
-from bot.notifications import send_lead_alert
+from bot.sessions import (
+    get_session, set_session, delete_session, new_session,
+    save_history, get_history, delete_history,
+    set_opted_out, is_opted_out, clear_opted_out,
+)
+from bot.notifications import send_lead_alert, send_help_request
+from bot.validation import (
+    MAX_RETRIES, BUTTON_NUDGES, NAME_NUDGES, OFFTOPIC_ACKS,
+    CUSTOMER_HELP, STOP_MESSAGE, HUMAN_HELP_MESSAGE,
+    detect_command, is_greeting, normalize, pick, validate_name,
+)
 from integrations.whatsapp import send_message, send_buttons
 from integrations.sheets import save_lead
 
@@ -52,7 +61,19 @@ def _is_message_step(step):
     return step.get('type') == 'message'
 
 
+def _message_text(message):
+    if message.get('type') != 'text':
+        return ''
+    return ((message.get('text') or {}).get('body') or '').strip()
+
+
 def handle_lead_message(message, from_phone):
+    # Honour STOP until the person re-engages themselves
+    if is_opted_out(from_phone):
+        if detect_command(_message_text(message)) != 'restart':
+            return
+        clear_opted_out(from_phone)
+
     session = get_session(from_phone)
 
     # Discard corrupt sessions (from old Redis format bugs)
@@ -113,29 +134,91 @@ def handle_lead_message(message, from_phone):
     if msg_type == 'text':
         text = ((message.get('text') or {}).get('body') or '').strip()
 
-        # Question detection (skip for name step)
-        if current_step['key'] != 'name' and _is_question(text):
-            answer = _get_approved_answer(text)
-            send_message(from_phone, answer)
+        if _handle_command(from_phone, session, text, current_step):
+            return
+
+        # Approved answers to common questions, then back to the step
+        if _is_question(text):
+            send_message(from_phone, _get_approved_answer(text))
             _send_step(from_phone, current_step)
             return
 
-        # Accept text for text_input steps (name)
         if current_step['type'] == 'text_input':
-            session['answers'][current_step['key']] = text
-            session['retryCount'] = 0
-            set_session(from_phone, session)
-            _advance(from_phone, session)
+            _handle_name(from_phone, session, text, current_step)
             return
 
-        # Text given for a button step — retry
-        session['retryCount'] = session.get('retryCount', 0) + 1
-        set_session(from_phone, session)
-        if session['retryCount'] >= 3:
-            _advance(from_phone, session)
-            return
-        send_message(from_phone, "Buttons use karein please 👆")
+        prefix = ''
+        if is_greeting(text):
+            prefix = pick(OFFTOPIC_ACKS, session.get('retryCount', 0)) + ' '
+        _nudge(from_phone, session, current_step,
+               prefix + pick(BUTTON_NUDGES, session.get('retryCount', 0)))
+
+
+def _handle_command(from_phone, session, text, current_step):
+    """Returns True when the message was a standing command, not an answer."""
+    cmd = detect_command(text)
+    if not cmd:
+        return False
+
+    if cmd == 'stop':
+        set_opted_out(from_phone)
+        delete_session(from_phone)
+        send_message(from_phone, STOP_MESSAGE)
+
+    elif cmd == 'help':
+        send_message(from_phone, CUSTOMER_HELP)
         _send_step(from_phone, current_step)
+
+    elif cmd == 'human':
+        _escalate(from_phone, session, current_step)
+
+    elif cmd == 'restart':
+        fresh = new_session(ad_code=session.get('adCode'))
+        set_session(from_phone, fresh)
+        send_message(from_phone, "Theek hai, shuru se karte hain. 🙂")
+        send_message(from_phone, FLOW_STEPS[0]['text'])
+        _advance(from_phone, fresh)
+
+    return True
+
+
+def _handle_name(from_phone, session, text, current_step):
+    ok, reason = validate_name(text)
+    if not ok:
+        _nudge(from_phone, session, current_step, NAME_NUDGES[reason])
+        return
+
+    session['answers'][current_step['key']] = normalize(text)
+    session['retryCount'] = 0
+    set_session(from_phone, session)
+    _advance(from_phone, session)
+
+
+def _escalate(from_phone, session, current_step):
+    """Hand off to a person without losing the session or skipping the question."""
+    session['needsHuman'] = True
+    session['retryCount'] = 0
+    set_session(from_phone, session)
+    send_message(from_phone, HUMAN_HELP_MESSAGE)
+    try:
+        send_help_request(from_phone, session['answers'].get('name', ''), current_step['key'])
+    except Exception as e:
+        print(f'Help request error: {e}')
+    _send_step(from_phone, current_step)
+
+
+def _nudge(from_phone, session, current_step, text):
+    """Re-ask the current question. Never advances past an unanswered step."""
+    retry = session.get('retryCount', 0) + 1
+    session['retryCount'] = retry
+
+    if retry >= MAX_RETRIES:
+        _escalate(from_phone, session, current_step)
+        return
+
+    set_session(from_phone, session)
+    send_message(from_phone, text)
+    _send_step(from_phone, current_step)
 
 
 def _handle_button(from_phone, session, button_id):
@@ -189,7 +272,7 @@ def _advance(from_phone, session):
 
 def _complete_flow(from_phone, session):
     answers = session['answers']
-    score, category, flags = score_session(answers)
+    score, category, flags = score_session(answers, completed=True)
 
     name = answers.get('name', 'Aap')
 

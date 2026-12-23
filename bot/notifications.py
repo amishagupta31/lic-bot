@@ -44,6 +44,22 @@ def _format_answers(answers):
     return '\n'.join(lines)
 
 
+def send_help_request(phone, name, step_key):
+    """Customer is stuck or asked for a person — tell the admins so the offer is real."""
+    text = (
+        "🙋 *HELP REQUEST*\n\n"
+        f"Naam: {name or 'Abhi nahi bataya'}\n"
+        f"Number: +{phone}\n"
+        f"Atka hua sawaal: {step_key}\n\n"
+        "Customer ko buttons samajh nahi aa rahe ya insaan se baat karni hai."
+    )
+    for admin in _get_admin_phones():
+        try:
+            send_message(admin, text)
+        except Exception as e:
+            print(f'Help request send error to {admin}: {e}')
+
+
 def send_lead_alert(phone, answers, score, category, ad_code, flags=None):
     if category == 'COLD':
         return
