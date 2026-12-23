@@ -62,10 +62,22 @@ def start_at_name(env):
 
 @pytest.mark.parametrize('name', [
     'Sunita', 'Sunita Devi', 'Mohd. Arif', "D'Souza", 'सुनीता देवी', 'Ram Kumar Yadav',
+    # names that brush against the sentence words, and must survive
+    'Mahi', 'Hemant', 'Hansa Devi', 'Mohan Hasan', 'Yeshwant', 'Isha',
 ])
 def test_real_names_accepted(name):
     ok, reason = validate_name(name)
     assert ok, f'{name!r} rejected as {reason}'
+
+
+@pytest.mark.parametrize('sentence', [
+    'Mai pagal hu', 'mai pgl hu', 'tum pgl ho', 'main thik hu',
+    'aap kaun ho', 'mera naam hai', 'i am fine',
+])
+def test_sentences_are_not_names(sentence):
+    ok, reason = validate_name(sentence)
+    assert not ok, f'{sentence!r} wrongly accepted as a name'
+    assert reason == 'sentence'
 
 
 @pytest.mark.parametrize('bad,reason', [
@@ -75,9 +87,11 @@ def test_real_names_accepted(name):
     ('a', 'too_short'),
     ('hi', 'not_a_name'),
     ('haan', 'not_a_name'),
-    ('Mai pagal hu 😂', 'junk'),
+    ('Mai pagal hu 😂', 'sentence'),
     ('@#$%^&', 'junk'),
-    ('mera naam sunita hai aur main karnal se hoon', 'too_long'),
+    ('मैं पागल हूं 😂', 'junk'),
+    ('mera naam sunita hai aur main karnal se hoon', 'sentence'),
+    ('Sunita Devi Kumari Sharma Yadav Gupta', 'too_long'),
 ])
 def test_bad_names_rejected(bad, reason):
     ok, got = validate_name(bad)

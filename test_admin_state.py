@@ -167,4 +167,18 @@ def test_close_typo_runs_the_command(env):
 
 def test_gibberish_gets_the_fallback(env):
     admin.handle_admin_command(msg('qwerty zxcvb'), ADMIN_1)
-    assert any('Samajh nahi aaya' in t for t in replies(env))
+    assert any('help' in t for t in replies(env))
+
+
+def test_repeated_gibberish_does_not_repeat_the_same_line(env):
+    seen = []
+    for junk in ('qwerty zxcvb', 'tum pgl ho', 'asdfgh jkl'):
+        env['sent'].clear()
+        admin.handle_admin_command(msg(junk), ADMIN_1)
+        seen.append(replies(env)[-1])
+    assert len(set(seen)) == 3, f'bot repeated itself: {seen}'
+
+
+def test_greeting_gets_a_greeting(env):
+    admin.handle_admin_command(msg('hello'), ADMIN_1)
+    assert any('Namaste' in t for t in replies(env))

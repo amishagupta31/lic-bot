@@ -366,7 +366,22 @@ def _handle_undo(from_phone):
 
 # ── Unknown command with fuzzy suggestion ────────────────────────────────────
 
+_UNKNOWN_REPLIES = (
+    "Samajh nahi aaya. `help` bhejein commands dekhne ke liye.",
+    "Yeh command nahi hai 🤔 `help` bhejein poori list ke liye.",
+    "Hmm, pata nahi yeh kya hai. `help` se saare commands dikh jayenge.",
+)
+
+
 def _handle_unknown(from_phone, text):
+    from bot.validation import is_greeting, pick
+
+    # Before the fuzzy match: "hello" scores 0.67 against "help" and would
+    # otherwise come back as a typo suggestion.
+    if is_greeting(text):
+        send_message(from_phone, "Namaste! 🙏 Kya karna hai? `help` bhejein commands ke liye.")
+        return
+
     close = difflib.get_close_matches(text, _KNOWN_COMMANDS, n=1, cutoff=0.6)
     if close:
         send_message(
@@ -375,7 +390,10 @@ def _handle_unknown(from_phone, text):
             f"Confirm karne ke liye exactly yeh likhein, ya `help` bhejein commands list ke liye."
         )
     else:
-        send_message(from_phone, f"Samajh nahi aaya. `help` bhejein commands dekhne ke liye.")
+        # Rotate so a run of unknown messages does not get the same line each time
+        count = (get_state('unknownCount') or 0) + 1
+        set_state('unknownCount', count)
+        send_message(from_phone, pick(_UNKNOWN_REPLIES, count - 1))
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

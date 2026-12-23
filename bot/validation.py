@@ -30,6 +30,12 @@ _NOT_A_NAME = {
     'kuch nahi', 'main', 'mai', 'test', 'abc', 'asdf', 'qwerty',
 }
 
+# "mai pagal hu", "tum pgl ho" — a pronoun with a copula is a sentence, not a name.
+# Both halves are required, so ordinary names never match.
+_PRONOUNS = {'mai', 'main', 'me', 'i', 'tum', 'tu', 'aap', 'you', 'hum', 'ye',
+             'yeh', 'wo', 'woh', 'vo', 'mera', 'meri', 'tera', 'teri'}
+_COPULAS = {'hu', 'hun', 'hoon', 'ho', 'hai', 'hain', 'h', 'am', 'is', 'are'}
+
 _GREETING_RE = re.compile(
     r'^(hi|hii+|hello|hey|namaste|namaskar|salam|kaise ho|kaisi ho|kya haal|'
     r'good morning|good evening)\b',
@@ -38,6 +44,7 @@ _GREETING_RE = re.compile(
 
 NAME_NUDGES = {
     'empty':      "Aapka naam likhkar bhejein please. 🙂",
+    'sentence':   "Woh naam nahi laga 😊 Sirf apna naam likhein — jaise 'Sunita Devi'.",
     'not_a_name': "Woh naam nahi laga. Apna asli naam likhein — jaise 'Sunita Devi'.",
     'has_digits': "Naam mein number nahi aate. Sirf apna naam likhein.",
     'too_short':  "Thoda poora naam likhein please.",
@@ -97,6 +104,11 @@ def is_greeting(text):
     return bool(_GREETING_RE.match(normalize(text)))
 
 
+def _is_sentence(text):
+    words = {w.strip('.,!?').lower() for w in text.split()}
+    return bool(words & _PRONOUNS) and bool(words & _COPULAS)
+
+
 def validate_name(text):
     """Returns (ok, reason) where reason is a key into NAME_NUDGES."""
     t = normalize(text)
@@ -104,6 +116,8 @@ def validate_name(text):
         return False, 'empty'
     if t.lower() in _NOT_A_NAME:
         return False, 'not_a_name'
+    if _is_sentence(t):
+        return False, 'sentence'
     if any(ch.isdigit() for ch in t):
         return False, 'has_digits'
     if len(t.replace(' ', '')) < 2:
