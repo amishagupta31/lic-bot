@@ -78,7 +78,7 @@ FLOW_STEPS = [
 ]
 
 _NQ_MSG = (
-    "Dhanyavaad {{naam}} ji. Abhi yeh mauka sirf Karnal district ke "
+    "Dhanyavaad {naam} ji. Abhi yeh mauka sirf Karnal district ke "
     "18+ aur 10th pass logon ke liye hai. Aapke samay ke liye shukriya. 🙏"
 )
 

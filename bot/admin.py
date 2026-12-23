@@ -5,7 +5,7 @@ from integrations.whatsapp import send_message
 from integrations.meta_ads import pause_ad, resume_ad, update_budget, get_ad_stats
 from integrations.sheets import log_admin_action
 from bot.reports import generate_report
-from utils.state import get_state, set_state
+from utils.state import get_state, set_state, pending_key
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -50,6 +50,14 @@ HELP_TEXT = (
 )
 
 
+def _get_pending(phone):
+    return get_state(pending_key(phone))
+
+
+def _clear_pending(phone):
+    set_state(pending_key(phone), None)
+
+
 def handle_admin_command(message, from_phone):
     msg_type = message.get('type', '')
 
@@ -66,22 +74,17 @@ def handle_admin_command(message, from_phone):
     t = text.lower().strip()
 
     # ── Pending confirmation ───────────────────────────────────────────────────
-    pending = get_state('pendingConfirm')
+    pending = _get_pending(from_phone)
     if pending:
-        linked_phone = pending.get('phone', '')
-        if linked_phone and linked_phone != from_phone:
-            # Another number tried to confirm — ignore silently
-            return
-
         # Check timeout (10 minutes)
         created_at = pending.get('createdAt', 0)
         if (datetime.now(IST).timestamp() - created_at) > 600:
-            set_state('pendingConfirm', None)
+            _clear_pending(from_phone)
             send_message(from_phone, "⏱️ Confirmation timeout ho gayi. Dobara command bhejein.")
             return
 
         if t in CONFIRM_YES:
-            set_state('pendingConfirm', None)
+            _clear_pending(from_phone)
             try:
                 _execute(from_phone, pending)
             except Exception as e:
@@ -90,7 +93,7 @@ def handle_admin_command(message, from_phone):
             return
 
         if t in CONFIRM_NO:
-            set_state('pendingConfirm', None)
+            _clear_pending(from_phone)
             send_message(from_phone, "Theek hai, koi action nahi liya. ✅")
             return
 
@@ -206,7 +209,7 @@ def _handle_budget_command(from_phone, original_text, match):
 def _request_confirm(from_phone, action_data, msg):
     action_data['phone'] = from_phone
     action_data['createdAt'] = datetime.now(IST).timestamp()
-    set_state('pendingConfirm', action_data)
+    set_state(pending_key(from_phone), action_data)
     send_message(from_phone, msg)
 
 
@@ -245,11 +248,17 @@ def _confirm_switch(from_phone, new_code, original_text):
 
 # ── Execute confirmed action ─────────────────────────────────────────────────
 
-_last_action = None
+def _set_last_action(action):
+    """Shared storage, not a global: gunicorn runs several workers and Render
+    restarts them often, so a module-level variable loses undo almost always."""
+    set_state('lastAction', action)
+
+
+def _get_last_action():
+    return get_state('lastAction')
 
 
 def _execute(from_phone, pending):
-    global _last_action
     action = pending['action']
 
     if action == 'switch':
@@ -257,7 +266,7 @@ def _execute(from_phone, pending):
         old_code = pending.get('from')
 
         resume_ad(new_code)
-        _last_action = {'type': 'switch', 'from': old_code, 'to': new_code}
+        _set_last_action({'type': 'switch', 'from': old_code, 'to': new_code})
         set_state('runningAd', new_code)
         set_state('adStartDate', datetime.now(IST).isoformat())
 
@@ -278,7 +287,7 @@ def _execute(from_phone, pending):
     elif action == 'pause':
         ad_code = pending['adCode']
         pause_ad(ad_code)
-        _last_action = {'type': 'pause', 'adCode': ad_code}
+        _set_last_action({'type': 'pause', 'adCode': ad_code})
         set_state('runningAd', None)
         send_message(from_phone, f"✅ *{ad_code}* band ho gaya. Undo ke liye `undo` bhejein.")
         _log(from_phone, f'pause {ad_code}', 'pause', ad_code=ad_code,
@@ -288,7 +297,7 @@ def _execute(from_phone, pending):
         current = get_state('runningAd')
         if current:
             pause_ad(current)
-        _last_action = {'type': 'pause_all', 'adCode': current}
+        _set_last_action({'type': 'pause_all', 'adCode': current})
         set_state('runningAd', None)
         send_message(from_phone, "✅ Saare ads band ho gaye. Wapas laane ke liye `undo` bhejein.")
         _log(from_phone, 'sab band karo', 'pause_all', ad_code=current,
@@ -298,7 +307,7 @@ def _execute(from_phone, pending):
         amount = pending['amount']
         update_budget(amount)
         old_amount = pending.get('oldAmount', 'N/A')
-        _last_action = {'type': 'budget', 'oldAmount': old_amount, 'newAmount': amount}
+        _set_last_action({'type': 'budget', 'oldAmount': old_amount, 'newAmount': amount})
         set_state('dailyBudget', amount)
         send_message(from_phone, f"✅ Daily budget ₹{amount} ho gaya.")
         _log(from_phone, f'budget {amount}', 'budget',
@@ -312,15 +321,15 @@ def _execute(from_phone, pending):
 # ── Undo ─────────────────────────────────────────────────────────────────────
 
 def _handle_undo(from_phone):
-    global _last_action
-    if not _last_action:
+    last = _get_last_action()
+    if not last:
         send_message(from_phone, "Koi recent action nahi hai jo undo ho sake.")
         return
 
-    t = _last_action['type']
+    t = last['type']
     if t == 'switch':
-        old = _last_action.get('from')
-        new = _last_action['to']
+        old = last.get('from')
+        new = last['to']
         if old:
             resume_ad(old)
         pause_ad(new)
@@ -333,7 +342,7 @@ def _handle_undo(from_phone):
         _log(from_phone, 'undo', 'undo', result='ok')
 
     elif t in ('pause', 'pause_all'):
-        ad_code = _last_action.get('adCode')
+        ad_code = last.get('adCode')
         if ad_code:
             resume_ad(ad_code)
             set_state('runningAd', ad_code)
@@ -343,7 +352,7 @@ def _handle_undo(from_phone):
             send_message(from_phone, "Undo karne ke liye koi ad nahi mila.")
 
     elif t == 'budget':
-        old = _last_action.get('oldAmount')
+        old = last.get('oldAmount')
         if old and old != 'N/A':
             update_budget(int(old))
             set_state('dailyBudget', old)
@@ -352,7 +361,7 @@ def _handle_undo(from_phone):
         else:
             send_message(from_phone, "Purana budget nahi pata — undo nahi ho sakta.")
 
-    _last_action = None
+    _set_last_action(None)
 
 
 # ── Unknown command with fuzzy suggestion ────────────────────────────────────

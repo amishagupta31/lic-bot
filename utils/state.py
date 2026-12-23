@@ -106,6 +106,12 @@ def set_state(key, value):
         _rset(f"state:{key}", value)
 
 
+def pending_key(phone):
+    """Confirmations are per admin. A single shared slot let one admin's
+    pending action silence the other admin completely."""
+    return f"pendingConfirm:{phone}"
+
+
 def next_ad_code(type_char):
     _counters[type_char] += 1
     code = f"{type_char}{_counters[type_char]}"

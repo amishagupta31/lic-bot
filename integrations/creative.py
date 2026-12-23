@@ -3,7 +3,8 @@ from integrations.whatsapp import send_message, get_media_url, download_media
 from integrations.drive import upload_image
 from integrations.claude_client import review_caption
 from integrations.meta_ads import create_ad, create_video_ad, set_ad_id
-from utils.state import get_state, set_state, next_ad_code
+import time
+from utils.state import get_state, set_state, next_ad_code, pending_key
 
 DEFAULT_CAPTION = (
     "🌟 LIC Bima Sakhi Yojana — Karnal ki Mahilaon ke Liye\n\n"
@@ -88,11 +89,13 @@ def handle_creative_launch(message, from_phone):
     ad_type = 'P'
     ad_code = next_ad_code(ad_type)
 
-    set_state('pendingConfirm', {
+    set_state(pending_key(from_phone), {
         'action': 'launch_creative',
         'adCode': ad_code,
         'mediaId': media_id,
         'caption': caption,
+        'phone': from_phone,
+        'createdAt': time.time(),
     })
 
     send_message(
@@ -116,11 +119,13 @@ def launch_pending_creative(from_phone, text):
     ad_type = 'P'
     ad_code = next_ad_code(ad_type)
 
-    set_state('pendingConfirm', {
+    set_state(pending_key(from_phone), {
         'action': 'launch_creative',
         'adCode': ad_code,
         'mediaId': media_id,
         'caption': caption,
+        'phone': from_phone,
+        'createdAt': time.time(),
     })
     send_message(
         from_phone,
