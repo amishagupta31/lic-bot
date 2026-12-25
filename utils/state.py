@@ -1,6 +1,9 @@
 import json
 import os
 import re
+import threading
+from collections import OrderedDict
+
 import requests
 
 _STATE_TTL = 7 * 86400  # 7 days
@@ -208,10 +211,43 @@ def next_ad_code(type_char):
 
 # ── Webhook deduplication ────────────────────────────────────────────────────
 
+# ── Idempotency and per-user serialisation ──────────────────────────────────
+
+_SEEN_MAX = 4000
+_seen_ids: "OrderedDict[str, bool]" = OrderedDict()
+_seen_guard = threading.Lock()
+
+
+def _claimed_locally(msg_id: str) -> bool:
+    """True if this process has already taken this message id.
+
+    The Redis claim below is the authority across restarts, but it fails open:
+    a timeout, a 500 from Upstash, or Redis not being configured at all used to
+    mean every webhook retry was processed again. This is the second line of
+    defence, and unlike the network call it cannot fail.
+    """
+    with _seen_guard:
+        if msg_id in _seen_ids:
+            _seen_ids.move_to_end(msg_id)
+            return True
+        _seen_ids[msg_id] = True
+        while len(_seen_ids) > _SEEN_MAX:
+            _seen_ids.popitem(last=False)
+        return False
+
+
 def is_duplicate_message(msg_id: str) -> bool:
     """Returns True if this message was already processed (idempotency)."""
-    if not msg_id or not _redis():
+    if not msg_id:
         return False
+
+    # Claim in-process first: atomic, instant, and survives Redis being down.
+    if _claimed_locally(msg_id):
+        return True
+
+    if not _redis():
+        return False
+
     key = f"msgid:{msg_id}"
     try:
         r = requests.post(
@@ -227,3 +263,33 @@ def is_duplicate_message(msg_id: str) -> bool:
         return result[0].get('result') is None
     except Exception:
         return False
+
+
+_USER_LOCK_MAX = 2000
+_user_locks: "OrderedDict[str, threading.Lock]" = OrderedDict()
+_user_locks_guard = threading.Lock()
+
+
+def user_lock(phone: str) -> threading.Lock:
+    """One lock per person, so their messages are handled one at a time.
+
+    Two messages sent a second apart arrive as two webhooks and used to be
+    handled by two threads at once. Both read the same session step, both
+    answered it, and both sent the next question — which is how one person
+    tapping twice got two replies and, worse, had their second answer filed
+    against the following question.
+    """
+    with _user_locks_guard:
+        lock = _user_locks.get(phone)
+        if lock is None:
+            lock = threading.Lock()
+            _user_locks[phone] = lock
+            if len(_user_locks) > _USER_LOCK_MAX:
+                for key in list(_user_locks):
+                    if key != phone and not _user_locks[key].locked():
+                        del _user_locks[key]
+                    if len(_user_locks) <= _USER_LOCK_MAX // 2:
+                        break
+        else:
+            _user_locks.move_to_end(phone)
+        return lock

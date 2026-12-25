@@ -89,7 +89,7 @@ def test_activate_phrasings(text, code):
     ('report', nlu.REPORT_ALL),
     ('repot', nlu.REPORT_ALL),
     ('reprt', nlu.REPORT_ALL),
-    ('status', nlu.REPORT_ALL),
+    ('status', nlu.STATUS),
     ('help', nlu.HELP),
     ('hlp', nlu.HELP),
     ('madad', nlu.HELP),
@@ -283,6 +283,18 @@ def env(monkeypatch):
     monkeypatch.setattr(admin, 'resume_ad', lambda c: calls.append(('resume', c)))
     monkeypatch.setattr(admin, 'update_budget', lambda a: calls.append(('budget', a)))
     monkeypatch.setattr(admin, 'get_ad_stats', lambda c: calls.append(('stats', c)) or {})
+
+    def fake_statuses():
+        """Meta's view, kept in step with the fixture's runningAd."""
+        running = shared.get('runningAd')
+        return {
+            code: {'status': 'ACTIVE' if code == running else 'PAUSED',
+                   'effective_status': 'ACTIVE' if code == running else 'PAUSED',
+                   'name': code}
+            for code in shared['adMap']
+        }
+
+    monkeypatch.setattr(admin, 'get_ad_statuses', fake_statuses)
     monkeypatch.setattr(admin, 'generate_report', lambda w: calls.append(('report', w)) or 'RPT')
     monkeypatch.setattr(admin, '_log', lambda *a, **k: None)
     return {'shared': shared, 'sent': sent, 'calls': calls}
@@ -314,7 +326,10 @@ def test_naming_an_ad_pauses_that_ad_not_whatever_is_live(env):
 def test_pausing_an_already_paused_ad_touches_no_backend(env):
     replies = say(env, 'P1 band karo')
     assert env['calls'] == []
-    assert 'already band' in replies[-1]
+    # The reply now names the real reason Meta gives, rather than asserting
+    # from stored state that the ad is off.
+    assert 'live nahi hai' in replies[-1]
+    assert 'P1' in replies[-1]
 
 
 def test_unknown_ad_code_is_rejected_before_any_call(env):

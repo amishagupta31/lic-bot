@@ -90,17 +90,88 @@ def sync_running_ad():
     if not ad_map:
         return
 
-    for code, ad_id in ad_map.items():
-        try:
-            data = _meta_get(ad_id, params={"fields": "status"})
-            if data.get('status') == 'ACTIVE':
-                set_state('runningAd', code)
-                print(f"✅ Running ad synced: {code}")
-                return
-        except Exception as e:
-            print(f"syncRunningAd error for {code}: {e}")
+    active = get_active_ad_codes()
+    if active is None:
+        print("ℹ️  Could not reach Meta to sync the running ad")
+        return
+    if active:
+        set_state('runningAd', active[0])
+        print(f"✅ Running ad synced: {', '.join(active)}")
+    else:
+        set_state('runningAd', None)
+        print("ℹ️  No active ad found at startup")
 
-    print("ℹ️  No active ad found at startup")
+
+# What Meta's effective_status values mean to an admin reading WhatsApp.
+# `status` is only what we asked for; `effective_status` is what is really
+# happening — an ad we set ACTIVE can sit here as DISAPPROVED and spend nothing.
+STATUS_LABELS = {
+    'ACTIVE':           'Live 🟢',
+    'PAUSED':           'Band ⏸️',
+    'DISAPPROVED':      'Meta ne reject kiya ❌',
+    'PENDING_REVIEW':   'Meta review kar raha hai ⏳',
+    'IN_PROCESS':       'Process ho raha hai ⏳',
+    'PREAPPROVED':      'Approved, start hone wala ⏳',
+    'WITH_ISSUES':      'Issue hai ⚠️',
+    'PENDING_BILLING_INFO': 'Billing info chahiye ⚠️',
+    'CAMPAIGN_PAUSED':  'Campaign band hai ⏸️',
+    'ADSET_PAUSED':     'Ad set band hai ⏸️',
+    'ARCHIVED':         'Archived',
+    'DELETED':          'Deleted',
+}
+
+
+def status_label(effective_status):
+    return STATUS_LABELS.get(effective_status, effective_status or 'Unknown')
+
+
+def get_ad_statuses():
+    """Live status of every registered ad, keyed by ad code.
+
+    One batched Graph call rather than one per ad, and it asks for
+    effective_status as well as status: an ad Meta has disapproved still
+    reports status=ACTIVE, which is how a dead ad can look healthy.
+
+    Returns None when the lookup fails, so callers can tell "nothing is
+    running" apart from "we could not find out".
+    """
+    ad_map = get_state('adMap') or {}
+    if not ad_map:
+        return {}
+
+    fields = 'status,effective_status,name'
+    try:
+        data = _meta_get('', params={'ids': ','.join(ad_map.values()), 'fields': fields})
+    except Exception as e:
+        print(f"getAdStatuses batch error: {e}")
+        data = {}
+        for code, ad_id in ad_map.items():
+            try:
+                data[ad_id] = _meta_get(ad_id, params={'fields': fields})
+            except Exception as inner:
+                print(f"getAdStatuses error for {code}: {inner}")
+        if not data:
+            return None
+
+    out = {}
+    for code, ad_id in ad_map.items():
+        row = data.get(str(ad_id)) or {}
+        if not row:
+            continue
+        out[code] = {
+            'status': row.get('status', 'UNKNOWN'),
+            'effective_status': row.get('effective_status', row.get('status', 'UNKNOWN')),
+            'name': row.get('name', ''),
+        }
+    return out
+
+
+def get_active_ad_codes():
+    """Codes Meta reports as genuinely delivering, or None if we could not ask."""
+    statuses = get_ad_statuses()
+    if statuses is None:
+        return None
+    return sorted(c for c, s in statuses.items() if s['effective_status'] == 'ACTIVE')
 
 
 def get_spend_since(days=1):
@@ -125,8 +196,8 @@ def get_ad_stats(ad_code):
     from integrations.sheets import get_leads_stats
     try:
         ad_id = _require_ad_id(ad_code)
-        data = _meta_get(ad_id, params={"fields": "status,name"})
-        status = data.get('status', 'UNKNOWN')
+        data = _meta_get(ad_id, params={"fields": "status,effective_status,name"})
+        status = data.get('effective_status') or data.get('status', 'UNKNOWN')
 
         spend_data = _meta_get(
             f"{ad_id}/insights",

@@ -2,7 +2,10 @@ import re
 import difflib
 from datetime import datetime, timezone, timedelta
 from integrations.whatsapp import send_message
-from integrations.meta_ads import pause_ad, resume_ad, update_budget, get_ad_stats
+from integrations.meta_ads import (
+    pause_ad, resume_ad, update_budget, get_ad_stats,
+    get_ad_statuses, status_label,
+)
 from integrations.sheets import log_admin_action
 from bot.reports import generate_report
 from bot import nlu
@@ -23,7 +26,12 @@ CONFIRM_YES = nlu.CONFIRM_YES_WORDS
 CONFIRM_NO  = nlu.CONFIRM_NO_WORDS
 
 # Answered without disturbing a confirmation that is still standing.
-_READ_ONLY_INTENTS = frozenset({nlu.HELP, nlu.REPORT_ALL, nlu.STATS_SPECIFIC})
+_READ_ONLY_INTENTS = frozenset({nlu.HELP, nlu.REPORT_ALL, nlu.STATUS,
+                                nlu.STATS_SPECIFIC})
+
+# Meta will not deliver these however many times we set the ad ACTIVE.
+_CANNOT_RUN = frozenset({'DISAPPROVED', 'ARCHIVED', 'DELETED',
+                         'PENDING_BILLING_INFO'})
 
 # Known command keywords for fuzzy matching
 _KNOWN_COMMANDS = [
@@ -31,23 +39,50 @@ _KNOWN_COMMANDS = [
     'video chalu karo', 'poster chalu karo',
 ]
 
-HELP_TEXT = (
-    "📋 *Admin Commands:*\n\n"
-    "🎬 *Ads:*\n"
-    "• `video 2 chalu karo` — V2 chalu karo\n"
-    "• `poster 1 chalu karo` — P1 chalu karo\n"
-    "• `band karo` — current ad pause karo\n"
-    "• `sab band karo` — saare ads band karo\n\n"
-    "💰 *Budget:*\n"
-    "• `budget ₹80` — daily budget set karo (max ₹90)\n\n"
-    "📊 *Reports:*\n"
-    "• `report` — aaj ki report\n"
-    "• `video 2` — V2 ki stats\n"
-    "• `poster 1` — P1 ki stats\n\n"
-    "↩️ *Other:*\n"
-    "• `undo` — last action undo karo\n"
-    "• `help` — yeh list dekho"
-)
+def _example_codes():
+    """Real ad codes for the help examples, so it never teaches a command for
+    an ad that does not exist."""
+    codes = sorted(get_state('adMap') or {})
+    video = next((c for c in codes if c.startswith('V')), None)
+    poster = next((c for c in codes if c.startswith('P')), None)
+    return video, poster
+
+
+def help_text():
+    video, poster = _example_codes()
+    lines = ["📋 *Admin Commands:*", "", "🎬 *Ads:*"]
+
+    if video:
+        lines.append(f"• `{video.lower()} chalu karo` — {video} live karo")
+    if poster:
+        lines.append(f"• `{poster.lower()} chalu karo` — {poster} live karo")
+    if not video and not poster:
+        lines.append("• Abhi koi ad registered nahi hai — video ya poster bhejein")
+
+    lines += [
+        "• `band karo` — jo chal raha hai usse pause karo",
+        "• `sab band karo` — saare live ads band karo",
+        "",
+        "📊 *Dekhne ke liye:*",
+        "• `status` — kaunse ads hain aur Meta kya keh raha hai",
+        "• `report` — aaj ke leads aur spend",
+    ]
+    if video:
+        lines.append(f"• `{video.lower()}` — {video} ki spend aur leads")
+
+    lines += [
+        "",
+        "💰 *Budget:*",
+        f"• `budget ₹80` — daily budget (max ₹{MAX_BUDGET})",
+        "",
+        "🎥 *Naya ad:*",
+        "• Video ya poster bhej dein — bot details poochega",
+        "",
+        "↩️ *Other:*",
+        "• `undo` — last action undo karo",
+        "• `help` — yeh list dekho",
+    ]
+    return "\n".join(lines)
 
 
 def _get_pending(phone):
@@ -139,7 +174,11 @@ def _dispatch(from_phone, text, t, decision):
     intent = decision.intent
 
     if intent == nlu.HELP:
-        send_message(from_phone, HELP_TEXT)
+        send_message(from_phone, help_text())
+        return
+
+    if intent == nlu.STATUS:
+        _handle_status(from_phone)
         return
 
     if intent == nlu.REPORT_ALL:
@@ -246,6 +285,70 @@ def _request_confirm(from_phone, action_data, msg, request_text=''):
     send_message(from_phone, msg)
 
 
+def _ad_statuses():
+    """Live statuses from Meta, or None when we could not ask.
+
+    None is deliberately different from an empty result: "nothing is running"
+    and "we do not know what is running" must not lead to the same reply.
+    """
+    try:
+        return get_ad_statuses()
+    except Exception as e:
+        print(f'[admin] status lookup failed: {e}')
+        return None
+
+
+def _handle_status(from_phone):
+    """What ads exist and what Meta is actually doing with each one.
+
+    Read from Meta, never from stored state. The stored `runningAd` is only
+    written by this bot's own commands, so an ad switched off in Ads Manager,
+    or one Meta has disapproved, left it saying something that had not been
+    true for weeks.
+    """
+    ad_map = get_state('adMap') or {}
+    if not ad_map:
+        send_message(from_phone,
+                     "Abhi koi ad registered nahi hai.\n\n"
+                     "Naya banane ke liye video ya poster bhej dein.")
+        return
+
+    statuses = _ad_statuses()
+    if statuses is None:
+        send_message(
+            from_phone,
+            "⚠️ Meta se abhi status nahi mil paya — thodi der baad try karein.\n\n"
+            f"Registered ads: {', '.join(sorted(ad_map))}")
+        return
+
+    lines = ["📋 *Ads ki list*", ""]
+    active, blocked = [], []
+    for code in sorted(statuses):
+        effective = statuses[code]['effective_status']
+        lines.append(f"• *{code}* — {status_label(effective)}")
+        if effective == 'ACTIVE':
+            active.append(code)
+        elif effective in _CANNOT_RUN:
+            blocked.append(code)
+
+    missing = sorted(set(ad_map) - set(statuses))
+    for code in missing:
+        lines.append(f"• *{code}* — Meta pe nahi mila ⚠️")
+
+    lines.append("")
+    lines.append(f"Abhi live: *{', '.join(active)}*" if active
+                 else "Abhi koi ad live nahi hai.")
+    if blocked:
+        lines.append(f"❌ Ye chalu nahi honge: {', '.join(blocked)} — "
+                     f"Ads Manager mein theek karna padega.")
+    lines += ["", "Kisi ek ki spend aur leads: us ad ka code bhejein."]
+
+    # The truth we just fetched also repairs the stored value.
+    set_state('runningAd', active[0] if active else None)
+
+    send_message(from_phone, "\n".join(lines))
+
+
 def _confirm_pause_specific(from_phone, ad_code, original_text=''):
     """Pause one named ad.
 
@@ -260,9 +363,16 @@ def _confirm_pause_specific(from_phone, ad_code, original_text=''):
         send_message(from_phone, f"❌ *{ad_code}* nahi mila.\nAvailable ads: {available}")
         return
 
-    if get_state('runningAd') != ad_code:
-        send_message(from_phone, f"ℹ️ *{ad_code}* already band hai.")
-        return
+    statuses = _ad_statuses()
+    if statuses is not None:
+        effective = (statuses.get(ad_code) or {}).get('effective_status')
+        if effective != 'ACTIVE':
+            send_message(from_phone,
+                         f"ℹ️ *{ad_code}* abhi live nahi hai — {status_label(effective)}.")
+            return
+    # statuses is None: Meta unreachable. Go ahead and ask for confirmation.
+    # Pausing an already-paused ad costs nothing; refusing to pause a live one
+    # costs money, so the unknown case leans towards letting the admin act.
 
     _request_confirm(from_phone, {'action': 'pause', 'adCode': ad_code},
                      f"Ad *{ad_code}* band karna hai? HAAN / NAHI", original_text)
@@ -276,11 +386,29 @@ def _confirm_switch(from_phone, new_code, original_text):
         send_message(from_phone, f"❌ *{new_code}* nahi mila.\nAvailable ads: {available}")
         return
 
-    current = get_state('runningAd')
+    statuses = _ad_statuses()
+    running = None
+    if statuses is not None:
+        effective = (statuses.get(new_code) or {}).get('effective_status')
+        if effective == 'ACTIVE':
+            send_message(from_phone, f"ℹ️ *{new_code}* already chal raha hai.")
+            return
+        if effective in _CANNOT_RUN:
+            # The reason an ad "does not work" however often it is switched on.
+            send_message(
+                from_phone,
+                f"❌ *{new_code}* chalu nahi ho sakta — {status_label(effective)}.\n\n"
+                f"Meta Ads Manager mein ise theek karna padega, ya naya ad banayein.")
+            return
+        running = sorted(c for c, info in statuses.items()
+                         if info['effective_status'] == 'ACTIVE')
+        set_state('runningAd', running[0] if running else None)
 
-    if current == new_code:
-        send_message(from_phone, f"ℹ️ *{new_code}* already chal raha hai.")
-        return
+    if running is None:
+        stored = get_state('runningAd')
+        running = [stored] if stored else []
+
+    current = running[0] if running else None
 
     warning = ''
     if current:
@@ -298,7 +426,9 @@ def _confirm_switch(from_phone, new_code, original_text):
         if current else
         f"*{new_code}* chalu karna hai? HAAN / NAHI"
     )
-    _request_confirm(from_phone, {'action': 'switch', 'from': current, 'to': new_code},
+    _request_confirm(from_phone,
+                     {'action': 'switch', 'from': current, 'to': new_code,
+                      'pause': [c for c in running if c != new_code]},
                      msg, original_text)
 
 
@@ -326,16 +456,23 @@ def _execute(from_phone, pending):
         set_state('runningAd', new_code)
         set_state('adStartDate', datetime.now(IST).isoformat())
 
-        if old_code and old_code != new_code:
+        # Everything that was live, not just the one the bot remembered.
+        to_pause = [c for c in (pending.get('pause') or [old_code] if old_code else [])
+                    if c and c != new_code]
+        stuck = []
+        for code in to_pause:
             try:
-                pause_ad(old_code)
+                pause_ad(code)
             except Exception as e:
-                raise Exception(
-                    f"{new_code} live hai lekin {old_code} band nahi hua — dono par paisa kharch ho sakta hai! "
-                    f"Ads Manager mein {old_code} band karein. ({e})"
-                )
+                stuck.append(f"{code} ({e})")
+        if stuck:
+            raise Exception(
+                f"{new_code} live hai lekin {', '.join(stuck)} band nahi hua — "
+                f"dono par paisa kharch ho sakta hai! Ads Manager mein band karein."
+            )
 
-        msg = f"✅ *{new_code}* ab live hai!" + (f" {old_code} band ho gaya." if old_code else "")
+        msg = f"✅ *{new_code}* ab live hai!" + (
+            f" {', '.join(to_pause)} band ho gaya." if to_pause else "")
         send_message(from_phone, msg)
         _log(from_phone, f'switch to {new_code}', 'switch', ad_code=new_code,
              old_state=old_code, new_state=new_code, result='ok')
@@ -350,13 +487,47 @@ def _execute(from_phone, pending):
              old_state='ACTIVE', new_state='PAUSED', result='ok')
 
     elif action == 'pause_all':
-        current = get_state('runningAd')
-        if current:
-            pause_ad(current)
-        _set_last_action({'type': 'pause_all', 'adCode': current})
+        # "Saare" has to mean saare. This used to pause only the one code in
+        # stored state and still reply that everything was off, so a second
+        # live ad kept spending while the admin believed it was stopped.
+        statuses = _ad_statuses()
+        if statuses is not None:
+            codes = sorted(c for c, info in statuses.items()
+                           if info['effective_status'] == 'ACTIVE')
+        else:
+            current = get_state('runningAd')
+            codes = [current] if current else []
+
+        stuck = []
+        paused = []
+        for code in codes:
+            try:
+                pause_ad(code)
+                paused.append(code)
+            except Exception as e:
+                stuck.append(f"{code} ({e})")
+
+        _set_last_action({'type': 'pause_all', 'codes': paused,
+                          'adCode': paused[0] if paused else None})
         set_state('runningAd', None)
-        send_message(from_phone, "✅ Saare ads band ho gaye. Wapas laane ke liye `undo` bhejein.")
-        _log(from_phone, 'sab band karo', 'pause_all', ad_code=current,
+
+        if stuck:
+            raise Exception(
+                f"{', '.join(stuck)} band nahi hua. Ads Manager mein check karein."
+                + (f" ({', '.join(paused)} band ho gaya.)" if paused else ""))
+
+        if paused:
+            send_message(from_phone,
+                         f"✅ Band ho gaye: *{', '.join(paused)}*.\n"
+                         f"Wapas laane ke liye `undo` bhejein.")
+        elif statuses is None:
+            send_message(from_phone,
+                         "⚠️ Meta se ad list nahi mil payi, aur stored state mein "
+                         "koi live ad nahi tha. Ads Manager mein khud check kar lein.")
+        else:
+            send_message(from_phone, "ℹ️ Koi ad live nahi tha — kuch band karne ki zarurat nahi.")
+
+        _log(from_phone, 'sab band karo', 'pause_all', ad_code=', '.join(paused) or None,
              old_state='ACTIVE', new_state='PAUSED', result='ok')
 
     elif action == 'budget':
@@ -398,11 +569,12 @@ def _handle_undo(from_phone):
         _log(from_phone, 'undo', 'undo', result='ok')
 
     elif t in ('pause', 'pause_all'):
-        ad_code = last.get('adCode')
-        if ad_code:
-            resume_ad(ad_code)
-            set_state('runningAd', ad_code)
-            send_message(from_phone, f"✅ Undo ho gaya. *{ad_code}* wapas live.")
+        codes = last.get('codes') or ([last['adCode']] if last.get('adCode') else [])
+        if codes:
+            for code in codes:
+                resume_ad(code)
+            set_state('runningAd', codes[0])
+            send_message(from_phone, f"✅ Undo ho gaya. *{', '.join(codes)}* wapas live.")
             _log(from_phone, 'undo', 'undo', result='ok')
         else:
             send_message(from_phone, "Undo karne ke liye koi ad nahi mila.")

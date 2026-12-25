@@ -11,7 +11,7 @@ from bot.notifications import send_lead_alert, send_help_request
 from bot.validation import (
     MAX_RETRIES, BUTTON_NUDGES, NAME_NUDGES, OFFTOPIC_ACKS,
     CUSTOMER_HELP, STOP_MESSAGE, HUMAN_HELP_MESSAGE,
-    detect_command, is_greeting, normalize, pick, validate_name,
+    detect_command, is_bare_greeting, is_greeting, normalize, pick, validate_name,
 )
 from integrations.whatsapp import send_message, send_buttons
 from integrations.sheets import save_lead
@@ -278,6 +278,16 @@ def handle_lead_message(message, from_phone):
             _handle_question(from_phone, session, text, current_step)
             return
 
+        # A message that is nothing but "Hi" is not an answer to anything.
+        # The question it would be answering is already on the screen, so
+        # saying it again is the repetition people notice most: two greetings
+        # drew the name question twice, the second one scolded as a bad name,
+        # and a third handed the conversation to an admin.
+        if is_bare_greeting(text):
+            print(f"[flow] bare greeting at step {current_step['key']!r} "
+                  f"\u2014 question already sent, staying quiet")
+            return
+
         if current_step['type'] == 'place_input':
             _handle_place(from_phone, session, text, current_step)
             return
@@ -433,10 +443,26 @@ def _nudge(from_phone, session, current_step, text):
     _send_step(from_phone, current_step)
 
 
+def _button_belongs_here(step, button_id):
+    """Is this button one of the ones the current question offered?"""
+    return button_id in {b['id'] for b in step.get('buttons', [])}
+
+
 def _handle_button(from_phone, session, button_id):
     step_index = session['step']
     current_step = FLOW_STEPS[step_index]
     answers = session['answers']
+
+    # A tap on a question already answered — a double tap, or scrolling up and
+    # pressing an older message. WhatsApp sends it as a fresh message with its
+    # own id, so deduplication cannot catch it. Filing it would answer the
+    # *next* question with the previous question's button: tapping "Karnal"
+    # twice used to record age = district_karnal. Replying would also repeat
+    # the prompt. So it is dropped in silence.
+    if not _button_belongs_here(current_step, button_id):
+        print(f"[flow] stale button {button_id!r} at step "
+              f"{current_step['key']!r} — ignored")
+        return
 
     # comm_maybe — show explanation, re-ask same step
     if button_id == 'comm_maybe':

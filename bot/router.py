@@ -3,6 +3,7 @@ import re
 from integrations.whatsapp import set_reply_number
 from bot.lead import handle_lead_message
 from bot.admin import handle_admin_command
+from utils.state import user_lock
 
 
 def _normalize_phone(phone: str) -> str:
@@ -39,7 +40,11 @@ def handle_incoming_message(message, contact=None, metadata=None):
     normalized = _normalize_phone(from_phone)
     admin_phones = _get_admin_phones()
 
-    if normalized in admin_phones:
-        handle_admin_command(message, normalized)
-    else:
-        handle_lead_message(message, from_phone)
+    # One person's messages are handled one at a time. Everything downstream
+    # is read-modify-write on a shared session or pending-confirmation record,
+    # and two webhooks a second apart arrive on two threads.
+    with user_lock(from_phone):
+        if normalized in admin_phones:
+            handle_admin_command(message, normalized)
+        else:
+            handle_lead_message(message, from_phone)

@@ -27,6 +27,7 @@ PAUSE_ALL         = 'PAUSE_ALL'          # "sab band karo"
 ACTIVATE_SPECIFIC = 'ACTIVATE_SPECIFIC'  # "video 2 chalu karo"
 BUDGET_SET        = 'BUDGET_SET'         # "budget ₹80"
 REPORT_ALL        = 'REPORT_ALL'         # "report"
+STATUS            = 'STATUS'             # "status" — which ads exist and what Meta says
 STATS_SPECIFIC    = 'STATS_SPECIFIC'     # "video 2"
 UNDO              = 'UNDO'               # "undo"
 HELP              = 'HELP'               # "help"
@@ -39,8 +40,8 @@ UNKNOWN           = 'UNKNOWN'
 
 INTENTS = frozenset({
     PAUSE_CURRENT, PAUSE_SPECIFIC, PAUSE_ALL, ACTIVATE_SPECIFIC, BUDGET_SET,
-    REPORT_ALL, STATS_SPECIFIC, UNDO, HELP, CONFIRM_YES, CONFIRM_NO, NEGATED,
-    AMBIGUOUS, GREETING, UNKNOWN,
+    REPORT_ALL, STATUS, STATS_SPECIFIC, UNDO, HELP, CONFIRM_YES, CONFIRM_NO,
+    NEGATED, AMBIGUOUS, GREETING, UNKNOWN,
 })
 
 # Intents that change something. Everything else is read-only.
@@ -153,7 +154,22 @@ _REFERENCE_WORDS = {
 _REF_MARKER = '__ref__'
 
 _REPORT_WORDS = ('report', 'reprt', 'repot', 'rpt', 'ripot', 'stats', 'stat',
-                 'status', 'performance', 'aankde', 'numbers', 'data')
+                 'performance', 'aankde', 'numbers', 'data')
+
+# "Which ads exist and what is Meta actually doing with them." Kept apart from
+# the report, which is about leads and money rather than ad state.
+# Matched exactly, not fuzzily: "stats" is one character from "status" and
+# means the report, so typo tolerance here would quietly steal it.
+_STATUS_EXACT = frozenset({
+    'status', 'statas', 'stauts', 'satus', 'ad status', 'ads status',
+    'ads', 'ad list', 'ads list', 'list', 'ad', 'available ads', 'live ads',
+    'kaun chalu hai', 'konsa chalu hai', 'kaunsa chalu hai',
+})
+_STATUS_PHRASES = ('kaun chal raha hai', 'kaunsa chal raha hai',
+                   'konsa chal raha hai', 'kaun sa chal raha hai',
+                   'kya chal raha hai', 'kaun chal rha hai',
+                   'konsa ad chalu hai', 'kaunsa ad chalu hai',
+                   'abhi kya chal raha hai', 'kaun kaun chal raha hai')
 _UNDO_WORDS = ('undo', 'undu', 'undoo', 'wapas karo', 'wapas lao', 'wapis karo',
                'revert', 'palat do', 'pehle wala karo')
 _HELP_WORDS = ('help', 'hlp', 'halp', 'commands', 'command list', 'madad',
@@ -372,6 +388,10 @@ def parse(text, context=None):
     #    reinterpret a sentence that happens to contain the word.
     if _close(t, _HELP_WORDS):
         return decide(HELP)
+    # Only when no ad is named: "V3 kaisa chal raha hai" is about V3, not a
+    # request for the whole list.
+    if not codes and (t in _STATUS_EXACT or _close(t, _STATUS_PHRASES)):
+        return decide(STATUS)
     if _close(t, _UNDO_WORDS):
         return decide(UNDO)
     if any(w in t for w in _BUDGET_WORDS):

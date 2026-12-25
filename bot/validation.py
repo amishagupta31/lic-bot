@@ -42,6 +42,31 @@ _GREETING_RE = re.compile(
     re.IGNORECASE,
 )
 
+# A message that is nothing but a greeting. Distinct from _GREETING_RE, which
+# matches any message that *starts* with one ("hi, salary kitni hai?" is a
+# real question and must still be answered).
+_BARE_GREETING_RE = re.compile(
+    r'^(hi+|hey+|hell?o+|namaste+|namaskar|salam|ram ram|good\s+(morning|afternoon|evening|night))'
+    r'[\s!.,\u0964]*'
+    r'(ji|sir|madam|mam|bhai|bhaiya|there|everyone)?'
+    r'[\s!.,?\u0964\U0001F300-\U0001FAFF\u2600-\u27BF]*$',
+    re.IGNORECASE,
+)
+
+_BARE_GREETING_WORDS = {'\u0928\u092e\u0938\u094d\u0924\u0947', '\u0928\u092e\u0938\u094d\u0915\u093e\u0930',
+                        '\u0939\u093e\u092f', '\u0939\u0948\u0932\u094b', '\u0930\u093e\u092e \u0930\u093e\u092e'}
+
+
+def is_bare_greeting(text):
+    """True when the whole message is a greeting and nothing else."""
+    stripped = (text or '').strip()
+    if not stripped:
+        return False
+    if stripped in _BARE_GREETING_WORDS:
+        return True
+    return bool(_BARE_GREETING_RE.match(stripped))
+
+
 NAME_NUDGES = {
     'empty':      "Aapka naam likhkar bhejein please. 🙂",
     'sentence':   "Woh naam nahi laga 😊 Sirf apna naam likhein — jaise 'Sunita Devi'.",

@@ -2,7 +2,7 @@
 Pytest tests for LIC Bima Sakhi WhatsApp webhook.
 Run: pytest -v test_whatsapp_webhook.py
 """
-import os, time, pytest
+import itertools, os, time, pytest
 
 os.environ.setdefault('WHATSAPP_TOKEN', 'test_token')
 os.environ.setdefault('WHATSAPP_PHONE_NUMBER_ID', '1462039916984005')
@@ -16,6 +16,12 @@ import main as webhook_app
 def client():
     webhook_app.app.config['TESTING'] = True
     return webhook_app.app.test_client()
+
+
+# Message ids must be unique per test. They used to be built from
+# int(time.time()), so two tests in the same second shared one id and the
+# webhook's duplicate guard — correctly — dropped the second.
+_msg_counter = itertools.count(1)
 
 
 def _msg_payload(text, from_number='919883728616', msg_id=None):
@@ -34,7 +40,7 @@ def _msg_payload(text, from_number='919883728616', msg_id=None):
                     'contacts': [{'profile': {'name': 'Test User'}, 'wa_id': from_number}],
                     'messages': [{
                         'from': from_number,
-                        'id': msg_id or f'wamid.test_{int(time.time())}',
+                        'id': msg_id or f'wamid.test_{int(time.time())}_{next(_msg_counter)}',
                         'timestamp': str(int(time.time())),
                         'type': 'text',
                         'text': {'body': text}

@@ -59,26 +59,29 @@ def webhook():
 
     # Reply 200 immediately — Meta resends to slow webhooks
     def process():
-        try:
-            from utils.state import is_duplicate_message
-            entry  = (body.get('entry') or [{}])[0]
-            change = (entry.get('changes') or [{}])[0]
-            value  = change.get('value') or {}
-            msgs   = value.get('messages') or []
-            if msgs:
-                msg = msgs[0]
-                msg_id = msg.get('id', '')
-                if msg_id and is_duplicate_message(msg_id):
-                    print(f'Duplicate webhook ignored: {msg_id}')
-                    return
+        from utils.state import is_duplicate_message
+        # A webhook can carry several entries, changes and messages at once:
+        # two messages sent in quick succession are often batched into one
+        # POST. Taking only the first silently dropped the rest.
+        for entry in (body.get('entry') or []):
+            for change in (entry.get('changes') or []):
+                value = change.get('value') or {}
                 contacts = value.get('contacts') or []
-                handle_incoming_message(
-                    msg,
-                    contacts[0] if contacts else None,
-                    value.get('metadata') or {},
-                )
-        except Exception as e:
-            print(f'Webhook processing error: {e}')
+                metadata = value.get('metadata') or {}
+                for msg in (value.get('messages') or []):
+                    msg_id = msg.get('id', '')
+                    if msg_id and is_duplicate_message(msg_id):
+                        print(f'Duplicate webhook ignored: {msg_id}')
+                        continue
+                    try:
+                        handle_incoming_message(
+                            msg,
+                            contacts[0] if contacts else None,
+                            metadata,
+                        )
+                    except Exception as e:
+                        # One bad message must not swallow the rest of the batch
+                        print(f'Webhook processing error for {msg_id}: {e}')
 
     threading.Thread(target=process, daemon=True).start()
     return '', 200
