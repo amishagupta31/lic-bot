@@ -6,6 +6,7 @@ from integrations.meta_ads import pause_ad, resume_ad, update_budget, get_ad_sta
 from integrations.sheets import log_admin_action
 from bot.reports import generate_report
 from bot import nlu
+from bot.ad_draft import handle_draft_reply
 from utils.state import get_state, set_state, pending_key
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -71,6 +72,12 @@ def handle_admin_command(message, from_phone):
 
     text = ((message.get('text') or {}).get('body') or '').strip()
     t = text.lower().strip()
+
+    # ── Ad draft in progress ──────────────────────────────────────────────────
+    # Ad copy can contain any word, so while a draft is open the message is an
+    # answer rather than a command. `cancel` leaves; the draft also expires.
+    if handle_draft_reply(from_phone, text):
+        return
 
     pending = _get_pending(from_phone)
 

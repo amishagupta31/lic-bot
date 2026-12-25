@@ -61,13 +61,18 @@ def send_buttons(to, text, buttons):
     return r.json()
 
 
-def get_media_url(media_id):
+def get_media_info(media_id):
+    """Full media record: url, mime_type, file_size, sha256."""
     r = requests.get(
         f"{GRAPH_URL}/{media_id}",
         headers=_headers(),
     )
     r.raise_for_status()
-    return r.json().get('url')
+    return r.json()
+
+
+def get_media_url(media_id):
+    return get_media_info(media_id).get('url')
 
 
 def download_media(media_url):

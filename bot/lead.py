@@ -14,6 +14,7 @@ from bot.validation import (
 )
 from integrations.whatsapp import send_message, send_buttons
 from integrations.sheets import save_lead
+from utils.state import ad_code_for_id
 
 QUESTION_RE = re.compile(
     r'\b(kya|kitna|kitni|kitne|kaisa|kaise|kyun|kab|kahan|salary|paise|income|stipend|fees?|kamai)\b|\?',
@@ -21,6 +22,34 @@ QUESTION_RE = re.compile(
 )
 
 AD_CODE_RE = re.compile(r'\bhi\s+([PV]\d+)\b', re.IGNORECASE)
+
+
+def _referral_ad_code(message):
+    """Attribute a lead from the click-to-WhatsApp referral WhatsApp attaches
+    to the first message after an ad click.
+
+    The text match below only works for image ads, whose wa.me link carries a
+    prefilled "Hi P1"; video ads open an empty chat, so every video lead was
+    logged as Unknown and dropped out of the per-ad reports. The referral names
+    the ad by its Meta ID regardless of creative type, and does not depend on
+    the person leaving the prefilled text alone.
+    """
+    referral = message.get('referral') or {}
+    if not referral:
+        return None
+
+    # source_type is "ad" for a paid click and "post" for an organic one.
+    source_type = (referral.get('source_type') or '').lower()
+    if source_type and source_type != 'ad':
+        return None
+
+    source_id = referral.get('source_id')
+    code = ad_code_for_id(source_id)
+    if not code and source_id:
+        # An ad built outside the bot has no code. Worth seeing in the logs:
+        # it is the difference between an unmapped ad and no referral at all.
+        print(f'[attribution] referral from unmapped ad id {source_id}')
+    return code
 
 
 def _is_question(text):
@@ -167,16 +196,23 @@ def handle_lead_message(message, from_phone):
             delete_history(from_phone)
             return
 
-    # New session — extract ad code from "Hi P1"
+    # New session — attribute it to the ad that sent this person here
     if not session:
-        body = ''
-        if message.get('type') == 'text':
-            body = (message.get('text') or {}).get('body', '').strip()
-
-        m = AD_CODE_RE.search(body)
-        ad_code = m.group(1).upper() if m else None
+        ad_code = _referral_ad_code(message)
+        if not ad_code:
+            body = _message_text(message)
+            m = AD_CODE_RE.search(body)
+            ad_code = m.group(1).upper() if m else None
         session = new_session(ad_code=ad_code)
         set_session(from_phone, session)
+
+    elif not session.get('adCode'):
+        # A referral arriving mid-flow fills a gap; it never overwrites an
+        # attribution the session already has.
+        late = _referral_ad_code(message)
+        if late:
+            session['adCode'] = late
+            set_session(from_phone, session)
 
     step_index = session['step']
     if step_index >= len(FLOW_STEPS):

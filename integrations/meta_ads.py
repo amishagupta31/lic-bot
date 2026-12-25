@@ -160,6 +160,22 @@ def get_all_ad_stats():
     return results
 
 
+def _creative_text(spec, message, headline, description):
+    """Attach the admin-written copy to a creative spec.
+
+    Meta names these differently per creative type: the headline is `title` in
+    video_data and `name` in link_data. Empty fields are left out entirely
+    rather than sent blank.
+    """
+    spec = dict(spec)
+    spec['message'] = message
+    if headline:
+        spec['title' if 'video_id' in spec else 'name'] = headline
+    if description:
+        spec['link_description'] = description
+    return spec
+
+
 def set_ad_id(ad_code, ad_id):
     ad_map = get_state('adMap') or {}
     ad_map[ad_code] = ad_id
@@ -204,7 +220,7 @@ def _wait_for_video(video_id, max_wait=240):
     return None
 
 
-def create_video_ad(ad_code, video_bytes, caption):
+def create_video_ad(ad_code, video_bytes, caption, headline=None, description=None):
     page_id = os.getenv('META_PAGE_ID')
     ad_account_id = os.getenv('META_AD_ACCOUNT_ID')
 
@@ -245,16 +261,14 @@ def create_video_ad(ad_code, video_bytes, caption):
             "name": f"Bima Sakhi {ad_code}",
             "object_story_spec": {
                 "page_id": page_id,
-                "video_data": {
+                "video_data": _creative_text({
                     "video_id": video_id,
-                    "message": caption,
-                    "title": f"LIC Bima Sakhi {ad_code}",
                     "image_url": thumb_url,
                     "call_to_action": {
                         "type": "WHATSAPP_MESSAGE",
                         "value": {"app_destination": "WHATSAPP"},
                     },
-                },
+                }, caption, headline or f"LIC Bima Sakhi {ad_code}", description),
             },
         },
     )
@@ -277,7 +291,7 @@ def create_video_ad(ad_code, video_bytes, caption):
     return ad['id']
 
 
-def create_ad(ad_code, image_url, caption):
+def create_ad(ad_code, image_url, caption, headline=None, description=None):
     page_id = os.getenv('META_PAGE_ID')
     ad_account_id = os.getenv('META_AD_ACCOUNT_ID')
     display_number = os.getenv('WHATSAPP_DISPLAY_NUMBER')
@@ -293,15 +307,14 @@ def create_ad(ad_code, image_url, caption):
             "name": f"Bima Sakhi {ad_code}",
             "object_story_spec": {
                 "page_id": page_id,
-                "link_data": {
+                "link_data": _creative_text({
                     "image_url": image_url,
-                    "message": caption,
                     "link": wa_link,
                     "call_to_action": {
                         "type": "WHATSAPP_MESSAGE",
                         "value": {"app_destination": "WHATSAPP"},
                     },
-                },
+                }, caption, headline, description),
             },
         },
     )
