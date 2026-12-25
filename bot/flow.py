@@ -22,6 +22,30 @@ FLOW_STEPS = [
             {'id': 'district_other', 'title': 'Doosra district'},
         ],
     },
+    # Asked only after "Doosra district". Neighbouring towns like Gharaunda and
+    # Panipat are half an hour away, so the district line alone is no reason to
+    # turn someone away — the place name decides.
+    {
+        'key': 'district_name',
+        'type': 'place_input',
+        'text': (
+            "Koi baat nahi! Aap kis jagah se hain?\n\n"
+            "Apne sheher ya gaon ka naam likh kar bhejein."
+        ),
+        'ask_if': 'other_district',
+    },
+    # Asked only when the place name is one we do not recognise, so an unlisted
+    # village is never dropped on a guess.
+    {
+        'key': 'district_distance',
+        'type': 'buttons',
+        'text': "Kya yeh jagah Karnal se 50 km ke andar hai?",
+        'buttons': [
+            {'id': 'dist_near', 'title': 'Haan, 50km andar'},
+            {'id': 'dist_far',  'title': 'Nahi, usse door'},
+        ],
+        'ask_if': 'place_unclear',
+    },
     {
         'key': 'age',
         'type': 'buttons',
@@ -78,12 +102,13 @@ FLOW_STEPS = [
 ]
 
 _NQ_MSG = (
-    "Dhanyavaad {naam} ji. Abhi yeh mauka sirf Karnal district ke "
-    "18+ aur 10th pass logon ke liye hai. Aapke samay ke liye shukriya. 🙏"
+    "Dhanyavaad {naam} ji. Abhi yeh mauka sirf Karnal aur uske 50 km ke "
+    "aas-paas rehne wale 18+ aur 10th pass logon ke liye hai. "
+    "Aapke samay ke liye shukriya. 🙏"
 )
 
 EXIT_MESSAGES = {
-    'district_other': _NQ_MSG,
+    'dist_far':       _NQ_MSG,
     'age_no':         _NQ_MSG,
     'edu_fail':       _NQ_MSG,
     'comm_no':        "Bilkul samajh aata hai! Koi baat nahi. Shubhkamnayen! 🙏",

@@ -3,8 +3,16 @@
 import pytest
 
 import bot.lead as lead
+from bot.flow import FLOW_STEPS
 from bot.scoring import score_session
 from bot.validation import detect_command, is_greeting, validate_name
+
+
+def step_key(session):
+    """Which question the session is sitting on, by name rather than index —
+    the flow has conditional steps, so indexes are not consecutive."""
+    index = session['step']
+    return FLOW_STEPS[index]['key'] if index < len(FLOW_STEPS) else 'done'
 
 
 # ── Fakes ────────────────────────────────────────────────────────────────────
@@ -110,7 +118,7 @@ def test_valid_name_saved_and_advances(bot_env):
     lead.handle_lead_message(text_msg('  Sunita   Devi '), PHONE)
     session = bot_env['sessions'][PHONE]
     assert session['answers']['name'] == 'Sunita Devi'
-    assert session['step'] == 2  # moved on to district
+    assert step_key(session) == 'district'
 
 
 # ── Commands ─────────────────────────────────────────────────────────────────
@@ -188,7 +196,7 @@ def test_valid_answer_after_failures_resets_and_continues(bot_env):
     session = bot_env['sessions'][PHONE]
     assert session['answers']['district'] == 'district_karnal'
     assert session['retryCount'] == 0
-    assert session['step'] == 3
+    assert step_key(session) == 'age'
 
 
 def test_earlier_answers_survive_repeated_failures(bot_env):
@@ -223,13 +231,14 @@ def test_missing_gate_cannot_qualify(missing):
 
 def test_partial_answers_mid_flow_are_not_flagged_as_failures():
     """Early exit at district: age and education were never asked, not failed."""
-    answers = {'name': 'Sunita', 'district': 'district_other'}
+    answers = {'name': 'Sunita', 'district': 'district_other',
+               'district_name': 'Jind', 'district_distance': 'dist_far'}
     _, _, flags = score_session(answers)
     assert flags == ['District']
 
 
 @pytest.mark.parametrize('fail_id,key', [
-    ('district_other', 'district'), ('age_no', 'age'), ('edu_fail', 'education'),
+    ('dist_far', 'district_distance'), ('age_no', 'age'), ('edu_fail', 'education'),
 ])
 def test_explicit_gate_failures_unchanged(fail_id, key):
     score, category, flags = score_session({**FULL, key: fail_id}, completed=True)
@@ -330,14 +339,14 @@ def test_chit_chat_never_pages_the_admin(bot_env):
 def test_chit_chat_does_not_lose_the_flow(bot_env):
     start_at_name(bot_env)
     lead.handle_lead_message(text_msg('Sunita'), PHONE)
-    step = bot_env['sessions'][PHONE]['step']
+    assert step_key(bot_env['sessions'][PHONE]) == 'district'
 
     lead.handle_lead_message(text_msg('Cricket score kya hai?'), PHONE)
     lead.handle_lead_message(button_msg('district_karnal'), PHONE)
 
     session = bot_env['sessions'][PHONE]
     assert session['answers']['district'] == 'district_karnal'
-    assert session['step'] == step + 1
+    assert step_key(session) == 'age'
 
 
 def test_two_unanswerable_questions_escalate(bot_env):
@@ -420,6 +429,7 @@ def test_gate_failure_end_to_end(bot_env):
     start_at_name(bot_env)
     lead.handle_lead_message(text_msg('Sunita'), PHONE)
     lead.handle_lead_message(button_msg('district_other'), PHONE)
+    lead.handle_lead_message(text_msg('Sonipat'), PHONE)
 
     assert bot_env['leads']
     assert bot_env['leads'][0][4] == 'NOT_QUALIFIED'

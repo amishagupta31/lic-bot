@@ -1,5 +1,6 @@
 import re
 from bot.flow import FLOW_STEPS, EXIT_MESSAGES, COMM_MAYBE_EXPLANATION
+from bot.geo import classify_place, NEAR, FAR
 from bot.scoring import score_session, GATE_FAILURES
 from bot.sessions import (
     get_session, set_session, delete_session, new_session,
@@ -158,6 +159,34 @@ def _is_message_step(step):
     return step.get('type') == 'message'
 
 
+PLACE_NUDGE = "Bas jagah ka naam likhein — jaise 'Panipat' ya 'Gharaunda'. 🙂"
+
+
+def _should_ask(step, session):
+    """Conditional steps. A step with no 'ask_if' is always asked."""
+    cond = step.get('ask_if')
+    if not cond:
+        return True
+    if cond == 'other_district':
+        return session.get('answers', {}).get('district') == 'district_other'
+    if cond == 'place_unclear':
+        return bool(session.get('placeUnclear'))
+    return True
+
+
+def _skip_to_askable(session):
+    """First step from here that this session should actually be asked.
+
+    Runs on every message, not only on advance, so a session that was already
+    in flight when the location steps were added lands on the right question
+    instead of being handed one meant for someone else.
+    """
+    index = session['step']
+    while index < len(FLOW_STEPS) and not _should_ask(FLOW_STEPS[index], session):
+        index += 1
+    return index
+
+
 def _message_text(message):
     if message.get('type') != 'text':
         return ''
@@ -214,7 +243,10 @@ def handle_lead_message(message, from_phone):
             session['adCode'] = late
             set_session(from_phone, session)
 
-    step_index = session['step']
+    step_index = _skip_to_askable(session)
+    if step_index != session['step']:
+        session['step'] = step_index
+        set_session(from_phone, session)
     if step_index >= len(FLOW_STEPS):
         return
 
@@ -244,6 +276,10 @@ def handle_lead_message(message, from_phone):
         # Approved answers to common questions, then back to the step
         if _is_question(text):
             _handle_question(from_phone, session, text, current_step)
+            return
+
+        if current_step['type'] == 'place_input':
+            _handle_place(from_phone, session, text, current_step)
             return
 
         if current_step['type'] == 'text_input':
@@ -330,6 +366,46 @@ def _handle_name(from_phone, session, text, current_step):
     _advance(from_phone, session)
 
 
+def _handle_place(from_phone, session, text, current_step):
+    """The free-text place name behind "Doosra district"."""
+    place = normalize(text)
+    if len(place) < 2 or len(place) > 60:
+        _nudge(from_phone, session, current_step, PLACE_NUDGE)
+        return
+
+    session['answers'][current_step['key']] = place
+    session['retryCount'] = 0
+
+    verdict = classify_place(text)
+    if verdict == FAR:
+        session['answers']['district_distance'] = 'dist_far'
+        set_session(from_phone, session)
+        _exit_not_qualified(from_phone, session, 'dist_far')
+        return
+
+    if verdict == NEAR:
+        session['answers']['district_distance'] = 'dist_near'
+        session['placeUnclear'] = False
+    else:
+        # Not on the list. Ask rather than guess: an unknown village is far
+        # likelier to be a neighbouring hamlet than a reason to turn someone away.
+        session['placeUnclear'] = True
+
+    set_session(from_phone, session)
+    _advance(from_phone, session)
+
+
+def _exit_not_qualified(from_phone, session, exit_id):
+    """Send the exit message, save the lead, end the session."""
+    answers = session['answers']
+    naam = answers.get('name', 'Aap')
+    send_message(from_phone, EXIT_MESSAGES[exit_id].replace('{naam}', naam))
+
+    score, category, flags = score_session(answers)
+    save_lead(from_phone, answers, session, score, 'NOT_QUALIFIED', flags or [exit_id])
+    delete_session(from_phone)
+
+
 def _escalate(from_phone, session, current_step):
     """Hand off to a person without losing the session or skipping the question."""
     session['needsHuman'] = True
@@ -372,14 +448,7 @@ def _handle_button(from_phone, session, button_id):
     if button_id in EXIT_MESSAGES:
         answers[current_step['key']] = button_id
         set_session(from_phone, session)
-        naam = answers.get('name', 'Aap')
-        exit_msg = EXIT_MESSAGES[button_id].replace('{naam}', naam)
-        send_message(from_phone, exit_msg)
-
-        # Save not-qualified lead
-        score, category, flags = score_session(answers)
-        save_lead(from_phone, answers, session, score, 'NOT_QUALIFIED', flags or [button_id])
-        delete_session(from_phone)
+        _exit_not_qualified(from_phone, session, button_id)
         return
 
     answers[current_step['key']] = button_id
@@ -390,6 +459,9 @@ def _handle_button(from_phone, session, button_id):
 
 def _advance(from_phone, session):
     next_index = session['step'] + 1
+    while (next_index < len(FLOW_STEPS)
+           and not _should_ask(FLOW_STEPS[next_index], session)):
+        next_index += 1
     session['step'] = next_index
     set_session(from_phone, session)
 
@@ -419,8 +491,9 @@ def _complete_flow(from_phone, session):
         )
     else:
         msg = (
-            f"Dhanyavaad {name} ji. Abhi yeh mauka sirf Karnal district ke "
-            f"18+ aur 10th pass logon ke liye hai. Aapke samay ke liye shukriya. 🙏"
+            f"Dhanyavaad {name} ji. Abhi yeh mauka sirf Karnal aur uske 50 km ke "
+            f"aas-paas rehne wale 18+ aur 10th pass logon ke liye hai. "
+            f"Aapke samay ke liye shukriya. 🙏"
         )
 
     send_message(from_phone, msg)

@@ -1,6 +1,8 @@
 SCORES = {
     'district_karnal': 25,
-    'district_other':  None,  # gate fail
+    'district_other':  0,     # not a failure on its own — the place decides
+    'dist_near':       25,    # another district, but inside the catchment
+    'dist_far':        None,  # gate fail
     'age_yes':         0,     # gate only
     'age_no':          None,  # gate fail
     'edu_cert':        25,
@@ -17,16 +19,33 @@ SCORES = {
 }
 
 GATE_CHECKS = [
-    {'key': 'district',  'fail_id': 'district_other', 'label': 'District'},
-    {'key': 'age',       'fail_id': 'age_no',         'label': 'Age 18+'},
-    {'key': 'education', 'fail_id': 'edu_fail',       'label': 'Education'},
+    {'key': 'age',       'fail_id': 'age_no',   'label': 'Age 18+'},
+    {'key': 'education', 'fail_id': 'edu_fail', 'label': 'Education'},
 ]
 
 GATE_FAILURES = {
-    'district':  'district_other',
-    'age':       'age_no',
-    'education': 'edu_fail',
+    'district_distance': 'dist_far',
+    'age':               'age_no',
+    'education':         'edu_fail',
 }
+
+
+def _district_flag(answers, completed):
+    """The location gate, which takes two answers rather than one.
+
+    Karnal passes outright. Another district passes too when the place turns
+    out to be within 50 km; only "usse door" fails. A district answer of
+    "doosra" with no place resolution behind it is an unanswered gate, not a
+    pass, so a half-finished location can never qualify.
+    """
+    distance = answers.get('district_distance')
+    if distance == 'dist_far':
+        return 'District'
+    if distance == 'dist_near':
+        return None
+    if answers.get('district') == 'district_karnal':
+        return None
+    return 'District (unanswered)' if completed else None
 
 
 def score_session(answers, completed=False):
@@ -34,6 +53,10 @@ def score_session(answers, completed=False):
     A gate left blank there was skipped, and an unasked gate is not a pass."""
     total = 0
     flags = []
+
+    district = _district_flag(answers, completed)
+    if district:
+        flags.append(district)
 
     for gate in GATE_CHECKS:
         answer = answers.get(gate['key'])

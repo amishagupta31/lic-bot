@@ -3,7 +3,9 @@ from integrations.whatsapp import send_message
 
 ANSWER_LABELS = {
     'district_karnal':  'Karnal ✅',
-    'district_other':   'Other District ❌',
+    'district_other':   'Doosra district',
+    'dist_near':        '50km ke andar ✅',
+    'dist_far':         '50km se door ❌',
     'age_yes':          '18+ ✅',
     'age_no':           'Under 18 ❌',
     'edu_cert':         'Certificate hai ✅',

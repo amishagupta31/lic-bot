@@ -36,6 +36,8 @@ def save_lead(phone, answers, session, score, category, flags=None):
         'phone': phone,
         'name': name,
         'district': answers.get('district', ''),
+        'district_name': answers.get('district_name', ''),
+        'district_distance': answers.get('district_distance', ''),
         'age': answers.get('age', ''),
         'education': answers.get('education', ''),
         'motivation': answers.get('motivation', ''),
