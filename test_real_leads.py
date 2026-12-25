@@ -112,6 +112,14 @@ def test_an_alert_carries_the_number_to_call_back(monkeypatch):
     assert 'No Certificate' in sent[0]
 
 
+# Both alerts copied out of WhatsApp in one go, export prefixes included —
+# the form an admin actually pastes when sending them on.
+EXPORTED_PASTE = (
+    f"[10:17 am, 25/12/2026] +917206420223: {ALERT_DEEPAK}\n"
+    f"[10:26 am, 25/12/2026] +917206420223: {ALERT_BHAV}"
+)
+
+
 # ── An admin forwarding an alert back to the bot ─────────────────────────────
 
 @pytest.fixture
@@ -142,6 +150,31 @@ def test_forwarding_an_alert_back_runs_nothing(env, alert):
     admin.handle_admin_command({'type': 'text', 'text': {'body': alert}}, ADMIN)
     assert env['calls'] == []
     assert env['shared'].get(f'pendingConfirm:{ADMIN}') is None
+
+
+def test_a_whatsapp_export_paste_runs_nothing(env):
+    """Pasted straight out of WhatsApp, timestamps and sender numbers attached,
+    with both alerts in a single message."""
+    decision = nlu.parse(EXPORTED_PASTE, {'pending': None, 'running_ad': 'V2',
+                                          'ad_map': env['shared']['adMap']})
+    assert decision.intent == nlu.UNKNOWN
+    assert nlu.ad_codes(nlu.normalize(EXPORTED_PASTE)) == [], \
+        'a phone number or timestamp was read as an ad code'
+
+    admin.handle_admin_command(
+        {'type': 'text', 'text': {'body': EXPORTED_PASTE}}, ADMIN)
+    assert env['calls'] == []
+    assert env['shared'].get(f'pendingConfirm:{ADMIN}') is None
+
+
+def test_an_export_paste_does_not_answer_an_open_confirmation(env):
+    admin.handle_admin_command({'type': 'text', 'text': {'body': 'band karo'}}, ADMIN)
+    env['calls'].clear()
+
+    admin.handle_admin_command(
+        {'type': 'text', 'text': {'body': EXPORTED_PASTE}}, ADMIN)
+    assert env['calls'] == [], 'the pasted alerts were read as a confirmation'
+    assert env['shared'][f'pendingConfirm:{ADMIN}']['action'] == 'pause'
 
 
 def test_a_forwarded_alert_while_a_confirmation_is_open_does_not_confirm_it(env):
